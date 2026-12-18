@@ -1,6 +1,6 @@
 # RackPorter
 
-A remote server console launcher for macOS and 64-bit Windows. Currently supports the Insyde Java iKVM Viewer. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The latest `launch*.jnlp` in Downloads is selected automatically.
+A remote server console launcher for macOS and 64-bit Windows. Supports Insyde Java iKVM, Dell iDRAC, AMI JViewer, and other compatible Java Web Start remote console applications. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The newest compatible console `.jnlp` file in Downloads is selected automatically, regardless of its name.
 
 ## Setup
 
@@ -15,11 +15,11 @@ When a dependency is missing, follow the Apple license prompt where applicable, 
 
 On macOS, open **RackPorter** in your user Applications folder. On Windows, use the **RackPorter** desktop or Start menu shortcut. For an update, run the latest installer again.
 
-The launcher was developed with Oracle Java 8u513. Windows support targets the same Insyde AES-256 console profile and is available as a preview. Live BMC console sessions on Windows and Oracle Java installation on Windows on ARM remain unverified.
+The launcher was developed with Oracle Java 8u513. Insyde uses a viewer-specific AES-256 compatibility policy. Dell, AMI, and other Java Web Start applications use regular Java security settings. Windows support is available as a preview. Live BMC console sessions on Windows and Oracle Java installation on Windows on ARM remain unverified.
 
 ## Usage
 
-Download a fresh JNLP from a BMC you administer, then open **RackPorter** and click **Open console**. Use **Browse** to choose a specific file or **Latest download** to select the newest one. Verify the displayed management address before confirming. The launcher validates the JNLP and Java cipher configuration automatically and requests the exact installed Intel Java runtime. Keep the launcher open while the console runs.
+Download a fresh JNLP from a BMC you administer, then open **RackPorter** and click **Open console**. Use **Browse** to choose a specific file or **Latest download** to select the newest one. Verify the displayed management address before confirming. The launcher validates the JNLP, shows the viewer and management address, and requests the exact installed Intel Java runtime. Other Java Web Start viewers can be selected manually. Keep the launcher open while the console runs.
 
 If Java blocks a trusted site, use **Add Java exception** or **Java settings**. The command-line alternatives are available in a new terminal window.
 
@@ -27,7 +27,7 @@ If Java blocks a trusted site, use **Add Java exception** or **Java settings**. 
 | --- | --- |
 | `kvm` | Open the latest matching download after confirmation |
 | `kvm "/path/to/launch.jnlp"` | Choose one file explicitly |
-| `kvm check` | Test the file and Java cipher configuration offline |
+| `kvm check` | Test the file and Java compatibility offline |
 | `kvm add` | Review the latest file's HTTPS site and confirm a Java exception |
 | `kvm add bmc.example:8443` | Review a specific host and port |
 | `jsec` | Open the Java Control Panel |
@@ -35,12 +35,12 @@ If Java blocks a trusted site, use **Add Java exception** or **Java settings**. 
 
 ## macOS keyboard compatibility
 
-The macOS launcher includes a small Java VM agent that automatically compensates for the keyboard lock LED memory-management defect in the inspected Insyde 2.5.14 macOS native library. It recognizes that specific build and adjusts one library import at runtime. The fix runs automatically during the usual `kvm` launch and requires no additional setup. The agent source is in [native/hid_fix.c](native/hid_fix.c); maintainers can regenerate the embedded payload with `python3 native/build_hid_fix.py` and the Xcode command line tools.
+For Insyde viewers, the macOS launcher includes a small Java VM agent that automatically compensates for the keyboard lock LED memory-management defect in the inspected Insyde 2.5.14 macOS native library. It recognizes that specific build and adjusts one library import at runtime. The fix runs automatically during the usual `kvm` launch and requires no additional setup. The agent source is in [native/hid_fix.c](native/hid_fix.c); maintainers can regenerate the embedded payload with `python3 native/build_hid_fix.py` and the Xcode command line tools.
 
 ## Security
 
-- Obtain JNLP files only from trusted management interfaces. The launcher checks the descriptor format and resource names. Java downloads executable code and native libraries from the BMC. Check the publisher and certificate prompts. File validation cannot establish the safety of that code.
-- The compatibility setting permits legacy RSA AES-256 CBC and, if requested for virtual media, RSA AES-128 CBC in the viewer process tree. These suites lack forward secrecy. The installed Java security policy stays unchanged. See [Oracle's release notes](https://www.oracle.com/java/technologies/javase/8u481-relnotes.html).
+- Obtain JNLP files only from trusted management interfaces. The launcher checks the descriptor format and restricts standard viewer JARs and native libraries to the same HTTPS management origin. Java downloads executable code and native libraries from the BMC. Check the publisher and certificate prompts. File validation cannot establish the safety of that code.
+- The Insyde compatibility setting permits legacy RSA AES-256 CBC and, if requested for virtual media, RSA AES-128 CBC in the viewer process tree. These suites lack forward secrecy. The installed Java security policy stays unchanged. See [Oracle's release notes](https://www.oracle.com/java/technologies/javase/8u481-relnotes.html).
 - Use `kvm add` only if your organization allows it and Java blocks a trusted site. Close the Java Control Panel before adding an exception. Exceptions persist for the current Java user and may let applications run that would otherwise be blocked. Use `jsec` → **Security → Edit Site List** to remove them.
 - Treat launch files, Java logs and terminal output as sensitive. The filter for session values is best effort. Temporary launcher files are removed on normal exit. Java Web Start may keep its own cache.
 - The repository contains no Java runtime, vendor viewer binaries, live connection files, or exception list. The embedded compatibility agent is built from the included source.
@@ -59,4 +59,4 @@ On macOS, remove `~/Applications/RackPorter.app` and the installed `kvm` and `js
 
 ## License
 
-The source code is available under the [MIT License](LICENSE). Oracle Java and the Insyde viewer are governed by their respective licenses. The launcher downloads Java from Oracle and the viewer from the user’s management interface.
+The source code is available under the [MIT License](LICENSE). Oracle Java and vendor viewers are governed by their respective licenses. The launcher downloads Java from Oracle and the viewer from the user’s management interface.

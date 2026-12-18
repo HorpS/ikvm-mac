@@ -124,13 +124,23 @@ def test(home, command, exceptions):
     assert result.returncode == 0 and "kvm" in result.stdout, (result.stdout, result.stderr)
     command = [home / ".local/bin/kvm"]
 
-    file = home / "Downloads/launch(1).jnlp"
+    file = home / "Downloads/live viewer (1).JNLP"
     file.parent.mkdir()
     file.write_text(DOC)
+    older = file.parent / "launch.jnlp"
+    older.write_text(DOC.replace("bmc.example", "old.example"))
+    unrelated = file.parent / "newer.jnlp"
+    unrelated.write_text("<jnlp><information><title>Unrelated</title></information></jnlp>")
+    for path, timestamp in ((older, 100), (file, 200), (unrelated, 300)):
+        os.utime(path, (timestamp, timestamp))
     assert "kvm add" in run("help")
     checked = run("check")
+    assert f"Selected file: {file.name}" in checked
     assert "Requested Oracle Java" in checked and "Intel x86_64" in checked and "passed" in checked
-    assert "Run viewer code from https://bmc.example:8443/" in run(answer="n\n")
+    assert "passed" in run("check", str(file))
+    older.unlink()
+    unrelated.unlink()
+    assert "Run viewer code from https://bmc.example:8443" in run(answer="n\n")
     run("add", answer="n\n")
     assert not exceptions.exists()
     run("add", answer="y\n")
@@ -154,6 +164,16 @@ def test(home, command, exceptions):
         run("check", valid=False)
     file.write_text(DOC.replace("<argument>1</argument>", "<argument>2</argument>"))
     assert "passed" in run("check")
+    file.write_text("""<jnlp codebase="https://bmc.example/">
+      <information><title>Virtual Console Client</title><vendor>Dell Inc.</vendor></information>
+      <resources><j2se version="1.6+"/><jar href="https://bmc.example/software/avctKVM.jar"/></resources>
+      <resources os="Mac OS X" arch="x86_64"><nativelib href="/software/avctKVMIOMac64.jar"/></resources>
+      <application-desc main-class="com.avocent.idrac.kvm.Main"><argument>ip=bmc.example</argument></application-desc>
+    </jnlp>""")
+    standard = run("check")
+    assert "Virtual Console Client" in standard and "Java Web Start descriptor check passed" in standard
+    assert "Java cipher check passed" not in standard
+    assert "Java Web Start descriptor check passed" in run("check", str(file))
     original = home / ".local/bin/kvm"
     original.write_text("unrelated program\n")
     command = [MAC]

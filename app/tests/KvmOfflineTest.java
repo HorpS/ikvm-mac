@@ -1,4 +1,5 @@
 import java.nio.file.*;
+import java.nio.file.attribute.FileTime;
 import java.security.Security;
 import java.util.*;
 import org.w3c.dom.Document;
@@ -13,6 +14,26 @@ public final class KvmOfflineTest {
         + "<resources os=\"Mac OS X\" arch=\"x86_64\"><nativelib href=\"libmac_x86_64.jar\"/></resources>"
         + "<application-desc main-class=\"tw.com.insyde.ikvm.KVMMain\"><argument>bmc.example</argument>"
         + "<argument>2</argument><argument>1</argument><argument>5902</argument><argument>627</argument><argument>en</argument></application-desc></jnlp>";
+
+    private static final String DELL = "<jnlp codebase=\"https://bmc.example:443/\">"
+        + "<information><title>Virtual Console Client</title><vendor>Dell Inc.</vendor>"
+        + "<icon href=\"https://bmc.example/logo.png\"/><shortcut online=\"true\"/></information>"
+        + "<application-desc main-class=\"com.avocent.idrac.kvm.Main\"><argument>ip=bmc.example</argument>"
+        + "<argument>kmport=5900</argument><argument>vport=5900</argument></application-desc>"
+        + "<security><all-permissions/></security>"
+        + "<resources><j2se version=\"1.6+\"/><jar href=\"https://bmc.example/software/avctKVM.jar\" main=\"true\"/></resources>"
+        + "<resources os=\"Windows\" arch=\"amd64\"><nativelib href=\"/software/avctKVMIOWin64.jar\"/></resources>"
+        + "<resources os=\"Mac OS X\" arch=\"x86_64\"><nativelib href=\"/software/avctKVMIOMac64.jar\"/></resources></jnlp>";
+
+    private static final String AMI = "<jnlp codebase=\"https://bmc.example:8443/Java\">"
+        + "<information><title>JViewer</title><vendor>American Megatrends, Inc.</vendor></information>"
+        + "<resources><j2se version=\"1.5* 1.6*\"/></resources>"
+        + "<resources><j2se version=\"1.5+\"/><jar href=\"release/JViewer.jar\"/></resources>"
+        + "<resources><j2se version=\"1.5+\"/><jar href=\"release/JViewer-SOC.jar\"/></resources>"
+        + "<resources os=\"Windows\" arch=\"amd64\"><nativelib href=\"release/Win64.jar\"/></resources>"
+        + "<resources os=\"Mac OS X\" arch=\"x86_64\"><nativelib href=\"release/Mac64.jar\"/></resources>"
+        + "<application-desc><argument>-hostname</argument><argument>bmc.example</argument>"
+        + "<argument>-kvmport</argument><argument>7578</argument></application-desc></jnlp>";
 
     private static void verify(boolean condition) {
         if (!condition) throw new AssertionError("Unexpected result");
@@ -33,6 +54,17 @@ public final class KvmOfflineTest {
             Kvm.Launch launch = Kvm.validate(file, true);
             verify(launch.site.equals("https://bmc.example:8443") && launch.kvmPort == 5902 && launch.mediaPort == 627 && launch.media);
             verify(Kvm.validate(file, false).site.equals(launch.site));
+            Path arbitrary = work.resolve("live viewer (1).JNLP");
+            Path unrelated = work.resolve("random.jnlp");
+            Files.write(arbitrary, DOC.getBytes(UTF_8));
+            Files.write(unrelated, "<jnlp><information><title>Unrelated</title></information></jnlp>".getBytes(UTF_8));
+            Files.setLastModifiedTime(file, FileTime.fromMillis(100000));
+            Files.setLastModifiedTime(arbitrary, FileTime.fromMillis(200000));
+            Files.setLastModifiedTime(unrelated, FileTime.fromMillis(300000));
+            verify(Kvm.latest(work, true).file.equals(arbitrary));
+            verify(Kvm.latest(work, false).file.equals(arbitrary));
+            Files.delete(arbitrary);
+            Files.delete(unrelated);
             Path pinned = work.resolve("pinned.jnlp");
             Kvm.writePinned(launch, pinned, "1.8.0_513");
             Document doc = Kvm.parse(Files.readAllBytes(pinned));
@@ -52,6 +84,32 @@ public final class KvmOfflineTest {
             Kvm.writePinned(Kvm.validate(file, true), pinned, "1.8.0_513");
             verify(Kvm.parse(Files.readAllBytes(pinned)).getElementsByTagName("j2se").getLength() == 1);
 
+            // Standard viewers keep the vendor arguments and use the regular Java security policy.
+            for (String descriptor : Arrays.asList(DELL, AMI)) {
+                Files.write(file, descriptor.getBytes(UTF_8));
+                Kvm.Launch standard = Kvm.validate(file, true);
+                verify(!standard.insyde && standard.console && standard.kvmPort > 0);
+                verify(Kvm.validate(file, false).site.equals(standard.site));
+                Kvm.writePinned(standard, pinned, "1.8.0_513");
+                doc = Kvm.parse(Files.readAllBytes(pinned));
+                for (int i = 0; i < doc.getElementsByTagName("j2se").getLength(); i++) {
+                    verify(doc.getElementsByTagName("j2se").item(i).getAttributes().getNamedItem("version").getNodeValue().equals("1.8.0_513"));
+                }
+                verify(doc.getElementsByTagName("shortcut").getLength() == 0);
+                verify(doc.getElementsByTagName("icon").getLength() == 0);
+                verify(Arrays.equals(Files.readAllBytes(file), descriptor.getBytes(UTF_8)));
+            }
+            reject(file, DELL.replace("https://bmc.example/software/avctKVM.jar", "https://other.example/avctKVM.jar"));
+            reject(file, DELL.replace("version=\"1.6+\"", "version=\"1.6+\" java-vm-args=\"-javaagent:unknown.jar\""));
+            reject(file, DELL.replace("arch=\"amd64\"", "arch=\"x86\""));
+            Files.write(arbitrary, DELL.getBytes(UTF_8));
+            Files.write(unrelated, "<jnlp codebase=\"https://bmc.example/\"><information><title>Time Tracker</title></information><resources><jar href=\"timer.jar\"/></resources><application-desc/></jnlp>".getBytes(UTF_8));
+            Files.setLastModifiedTime(pinned, FileTime.fromMillis(100000));
+            Files.setLastModifiedTime(file, FileTime.fromMillis(100000));
+            Files.setLastModifiedTime(arbitrary, FileTime.fromMillis(200000));
+            Files.setLastModifiedTime(unrelated, FileTime.fromMillis(300000));
+            verify(Kvm.latest(work, true).file.equals(arbitrary));
+            verify(Kvm.latest(work, false).file.equals(arbitrary));
             String disabled = Security.getProperty("jdk.tls.disabledAlgorithms");
             if (disabled != null && disabled.contains("TLS_RSA_*")) {
                 for (boolean media : Arrays.asList(true, false)) {

@@ -89,21 +89,25 @@ final class KvmWindow extends JFrame {
     }
 
     private void selectLatest() {
-        try { select(Kvm.latest()); }
+        try { showSelection(Kvm.latest()); }
         catch (Exception error) { clearSelection(error.getMessage()); }
     }
 
     private void select(Path file) {
-        try {
-            selected = Kvm.validate(file, Kvm.WINDOWS);
-            fileField.setText(file.getFileName().toString());
-            fileField.setToolTipText(file.toAbsolutePath().toString());
-            address.setText(selected.site);
-            status.setText("KVM port " + selected.kvmPort + "  •  Virtual media port " + selected.mediaPort);
-            updateButtons();
-        } catch (Exception error) {
-            clearSelection(error.getMessage());
-        }
+        try { showSelection(Kvm.validate(file, Kvm.WINDOWS)); }
+        catch (Exception error) { clearSelection(error.getMessage()); }
+    }
+
+    private void showSelection(Kvm.Launch launch) {
+        selected = launch;
+        fileField.setText(launch.file.getFileName().toString());
+        fileField.setToolTipText(launch.file.toString());
+        address.setText(launch.site);
+        String description = launch.title;
+        if (launch.kvmPort > 0) description += "  •  KVM port " + launch.kvmPort;
+        if (launch.mediaPort > 0) description += "  •  Virtual media port " + launch.mediaPort;
+        status.setText(description);
+        updateButtons();
     }
 
     private void clearSelection(String message) {
@@ -126,7 +130,7 @@ final class KvmWindow extends JFrame {
     private void openConsole() {
         Kvm.Launch file = selected;
         if (file == null) return;
-        if (JOptionPane.showConfirmDialog(this, "Run the console from " + file.site + "?",
+        if (JOptionPane.showConfirmDialog(this, "Run " + file.title + " from " + file.site + "?",
                 "Confirm console", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.YES_OPTION) return;
         work("Starting console…", "Console closed.", log -> Kvm.launch(file, false, log));
     }

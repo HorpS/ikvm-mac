@@ -1,5 +1,6 @@
 import java.io.*;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.ByteBuffer;
 import java.nio.channels.*;
 import java.nio.file.*;
@@ -22,7 +23,7 @@ import static java.nio.charset.StandardCharsets.*;
 import static java.nio.file.StandardOpenOption.*;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** Desktop and command-line launcher for the Insyde AES-256 console. */
+/** Desktop and command-line launcher for Java remote consoles. */
 public final class Kvm {
     static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
     static final boolean MAC = System.getProperty("os.name").startsWith("Mac");
@@ -43,14 +44,21 @@ public final class Kvm {
         final Path file;
         final byte[] contents;
         final String site;
+        final String title;
+        final boolean insyde;
+        final boolean console;
         final int kvmPort;
         final int mediaPort;
         final boolean media;
 
-        Launch(Path file, byte[] contents, String site, int kvmPort, int mediaPort, boolean media) {
+        Launch(Path file, byte[] contents, String site, String title, boolean insyde,
+                boolean console, int kvmPort, int mediaPort, boolean media) {
             this.file = file;
             this.contents = contents;
             this.site = site;
+            this.title = title;
+            this.insyde = insyde;
+            this.console = console;
             this.kvmPort = kvmPort;
             this.mediaPort = mediaPort;
             this.media = media;
@@ -66,15 +74,25 @@ public final class Kvm {
         return path == null || path.isEmpty() ? HOME.resolve("Downloads") : Paths.get(path);
     }
 
-    static Path latest() throws IOException {
-        Path dir = downloads();
+    static Launch latest(Path dir, boolean windows) throws Exception {
         require(Files.isDirectory(dir), "Downloads folder not found. Choose a JNLP file.");
         try (Stream<Path> entries = Files.list(dir)) {
-            return entries.filter(path -> Files.isRegularFile(path, NOFOLLOW_LINKS)
-                    && path.getFileName().toString().toLowerCase(Locale.ROOT).matches("launch.*\\.jnlp"))
-                .max(Comparator.comparingLong(path -> path.toFile().lastModified()))
-                .orElseThrow(() -> new IOException("Download a fresh launch.jnlp from your management interface."));
+            Iterator<Path> candidates = entries.filter(path -> Files.isRegularFile(path, NOFOLLOW_LINKS)
+                    && path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jnlp"))
+                .sorted(Comparator.comparingLong((Path path) -> path.toFile().lastModified()).reversed())
+                .iterator();
+            while (candidates.hasNext()) {
+                try {
+                    Launch launch = validate(candidates.next(), windows);
+                    if (launch.console) return launch;
+                } catch (IOException | URISyntaxException ignored) { }
+            }
         }
+        throw new IOException("No compatible console JNLP found. Download a fresh console file or choose one manually.");
+    }
+
+    static Launch latest() throws Exception {
+        return latest(downloads(), WINDOWS);
     }
 
     static Document parse(byte[] bytes) throws Exception {
@@ -104,15 +122,20 @@ public final class Kvm {
         return value;
     }
 
-    static String site(URI uri) throws IOException {
+    static String origin(URI uri) throws IOException {
         String host = uri.getHost();
         require("https".equalsIgnoreCase(uri.getScheme()) && host != null && uri.getUserInfo() == null
-                && uri.getQuery() == null && uri.getFragment() == null
-                && ("".equals(uri.getPath()) || "/".equals(uri.getPath()))
                 && host.matches("[A-Za-z0-9.-]+") && !host.startsWith(".")
-                && !host.endsWith(".") && !host.contains(".."), "Expected a root HTTPS address.");
+                && !host.endsWith(".") && !host.contains(".."), "Expected a valid HTTPS management address.");
         int value = uri.getPort() < 0 ? 443 : port(Integer.toString(uri.getPort()));
         return "https://" + host.toLowerCase(Locale.ROOT) + ":" + value;
+    }
+
+    static String site(URI uri) throws IOException {
+        String origin = origin(uri);
+        require(uri.getQuery() == null && uri.getFragment() == null
+                && ("".equals(uri.getPath()) || "/".equals(uri.getPath())), "Expected a root HTTPS address.");
+        return origin;
     }
 
     static byte[] snapshot(Path file) throws IOException {
@@ -135,6 +158,16 @@ public final class Kvm {
         byte[] bytes = snapshot(path);
         Document doc = parse(bytes);
         XPath xpath = XPathFactory.newInstance().newXPath();
+        String title = xpath.evaluate("/jnlp/information/title", doc).replaceAll("[\\p{Cntrl}]", " ").trim();
+        String mainClass = xpath.evaluate("/jnlp/application-desc/@main-class", doc);
+        if (title.equals("Insyde Java iKVM Viewer") || mainClass.equals("tw.com.insyde.ikvm.KVMMain")) {
+            return validateInsyde(path, bytes, doc, xpath, windows);
+        }
+        return validateStandard(path, bytes, doc, xpath, windows, title, mainClass);
+    }
+
+    private static Launch validateInsyde(Path path, byte[] bytes, Document doc, XPath xpath,
+            boolean windows) throws Exception {
         for (String rule : RULES) {
             require("true".equals(xpath.evaluate(rule, doc)), "Unsupported Insyde launch descriptor or resource.");
         }
@@ -145,23 +178,102 @@ public final class Kvm {
         String origin = site(base);
         String args = "/jnlp/application-desc/argument";
         require(base.getHost().equalsIgnoreCase(xpath.evaluate(args + "[1]", doc)), "Mismatched management address.");
-        return new Launch(path, bytes, origin, port(xpath.evaluate(args + "[4]", doc)),
-                port(xpath.evaluate(args + "[5]", doc)), "1".equals(xpath.evaluate(args + "[3]", doc)));
+        return new Launch(path, bytes, origin, "Insyde Java iKVM Viewer", true, true,
+                port(xpath.evaluate(args + "[4]", doc)), port(xpath.evaluate(args + "[5]", doc)),
+                "1".equals(xpath.evaluate(args + "[3]", doc)));
     }
 
-    /** Pin the temporary Windows descriptor to the installed Intel Java 8 product. */
+    /** Support ordinary Java Web Start applications without the Insyde-specific TLS or native patch. */
+    private static Launch validateStandard(Path path, byte[] bytes, Document doc, XPath xpath,
+            boolean windows, String title, String mainClass) throws Exception {
+        String structure = "boolean(/jnlp[count(//application-desc)=1 and application-desc and count(resources/jar)>0"
+                + " and not(//extension | //installer-desc | //applet-desc | //component-desc | //@xml:base | //@java-vm-args)"
+                + " and not(//resources/*[not(self::j2se or self::java or self::jar or self::nativelib or self::property or self::package)])"
+                + " and not(//jar[not(parent::resources)] | //nativelib[not(parent::resources)])])";
+        require("true".equals(xpath.evaluate(structure, doc)), "Unsupported Java Web Start application descriptor.");
+        require(!title.isEmpty(), "The JNLP does not identify the application.");
+        URI base = new URI(xpath.evaluate("/jnlp/@codebase", doc));
+        require(base.getQuery() == null && base.getFragment() == null, "Unexpected management codebase.");
+        String origin = origin(base);
+        StringBuilder identity = new StringBuilder(title).append(' ').append(mainClass);
+        NodeList archives = (NodeList) xpath.evaluate("//jar | //nativelib", doc, XPathConstants.NODESET);
+        boolean nativeLibraries = false;
+        boolean compatibleNative = false;
+        boolean compatibleJar = false;
+        for (int i = 0; i < archives.getLength(); i++) {
+            Element archive = (Element) archives.item(i);
+            String href = archive.getAttribute("href");
+            require(!href.isEmpty(), "Missing Java resource address.");
+            URI resource;
+            try { resource = base.resolve(new URI(href)); }
+            catch (URISyntaxException error) { throw new IOException("Invalid Java resource address."); }
+            require(resource.getFragment() == null && origin(resource).equals(origin),
+                    "Java resources must be served by the displayed HTTPS management address.");
+            identity.append(' ').append(resource.getPath());
+            boolean compatible = compatibleResources((Element) archive.getParentNode(), windows);
+            if (archive.getTagName().equals("nativelib")) {
+                nativeLibraries = true;
+                compatibleNative |= compatible;
+            } else {
+                compatibleJar |= compatible;
+            }
+        }
+        require(compatibleJar, "This viewer has no Java application archive for this system.");
+        require(!nativeLibraries || compatibleNative, "This viewer has no Intel 64-bit native library for this system.");
+        boolean console = identity.toString().toLowerCase(Locale.ROOT)
+                .matches("(?s).*(kvm|console|viewer|ipmi|idrac|ilo|remote display).*");
+        NodeList arguments = (NodeList) xpath.evaluate("/jnlp/application-desc/argument", doc, XPathConstants.NODESET);
+        int kvmPort = 0;
+        int mediaPort = 0;
+        for (int i = 0; i < arguments.getLength(); i++) {
+            String arg = arguments.item(i).getTextContent();
+            if (arg.startsWith("kmport=")) kvmPort = displayPort(arg.substring(7));
+            if (arg.startsWith("vport=")) mediaPort = displayPort(arg.substring(6));
+            if (i + 1 < arguments.getLength() && arg.equals("-kvmport"))
+                kvmPort = displayPort(arguments.item(i + 1).getTextContent());
+        }
+        return new Launch(path, bytes, origin, title, false, console, kvmPort, mediaPort, false);
+    }
+
+    private static int displayPort(String value) {
+        try { return port(value); }
+        catch (IOException ignored) { return 0; }
+    }
+
+    private static boolean compatibleResources(Element resources, boolean windows) {
+        String os = resources.getAttribute("os");
+        String arch = resources.getAttribute("arch");
+        boolean compatibleOS = os.isEmpty() || os.startsWith(windows ? "Windows" : "Mac");
+        boolean compatibleArch = arch.isEmpty() || Arrays.stream(arch.split("\\s+")).anyMatch(
+                name -> name.equalsIgnoreCase("amd64") || name.equalsIgnoreCase("x86_64"));
+        return compatibleOS && compatibleArch;
+    }
+
+    /** Pin only the temporary descriptor to the installed Intel Java 8 product. */
     static void writePinned(Launch launch, Path target, String version) throws Exception {
         require(version.matches("1\\.8\\.0_[0-9]+"), "Oracle Java 8 x64 is required.");
         Document doc = parse(launch.contents);
         XPath xpath = XPathFactory.newInstance().newXPath();
-        Element resources = (Element) xpath.evaluate("/jnlp/resources[jar[@href='iKVM.jar']]", doc, XPathConstants.NODE);
-        resources.setAttribute("arch", "amd64 x86_64");
-        NodeList runtimes = doc.getElementsByTagName("j2se");
-        if (runtimes.getLength() == 0) resources.insertBefore(doc.createElement("j2se"), resources.getFirstChild());
+        Element resources = (Element) xpath.evaluate("/jnlp/resources[jar][1]", doc, XPathConstants.NODE);
+        if (launch.insyde || !resources.hasAttribute("arch")) resources.setAttribute("arch", "amd64 x86_64");
+        NodeList runtimes = (NodeList) xpath.evaluate("//j2se | //java", doc, XPathConstants.NODESET);
+        if (runtimes.getLength() == 0) {
+            resources.insertBefore(doc.createElement("j2se"), resources.getFirstChild());
+            runtimes = doc.getElementsByTagName("j2se");
+        }
         for (int i = 0; i < runtimes.getLength(); i++) {
             Element runtime = (Element) runtimes.item(i);
             runtime.setAttribute("version", version);
             runtime.setAttribute("href", "http://java.sun.com/products/autodl/j2se");
+        }
+        if (!launch.insyde) {
+            // Use the selected local snapshot and avoid registering vendor shortcuts.
+            doc.getDocumentElement().removeAttribute("href");
+            NodeList optional = (NodeList) xpath.evaluate("//information/icon | //information/shortcut | //information/association | //information/related-content | //information/homepage | /jnlp/update", doc, XPathConstants.NODESET);
+            for (int i = 0; i < optional.getLength(); i++) {
+                Node node = optional.item(i);
+                node.getParentNode().removeChild(node);
+            }
         }
         TransformerFactory factory = TransformerFactory.newInstance();
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
@@ -227,25 +339,37 @@ public final class Kvm {
         Path jnlp = work.resolve("launch.jnlp");
         Path security = work.resolve("viewer.security");
         try {
-            if (MAC) {
+            if (MAC && file.insyde) {
                 Files.write(jnlp, file.contents, CREATE_NEW);
                 List<String> args = new ArrayList<>();
                 args.add(macCommand("kvm").toString());
+                args.add("--insyde");
                 if (checkOnly) args.add("check");
                 args.add(jnlp.toString());
                 run(new ProcessBuilder(args), checkOnly ? null : "yes\n", log);
             } else {
                 String arch = System.getProperty("os.arch");
                 require("amd64".equals(arch) || "x86_64".equals(arch), "Oracle Java 8 x64 is required.");
-                writePinned(file, jnlp, System.getProperty("java.version"));
-                Files.write(security, policy(file.media).getBytes(US_ASCII), CREATE_NEW);
-                checkJava(security, file.media, log);
+                String version = System.getProperty("java.version");
+                writePinned(file, jnlp, version);
+                log.accept("Requested Oracle Java " + version + " (Intel " + arch + ").");
+                List<String> command = new ArrayList<>(Arrays.asList(JAVA_BIN.resolve(WINDOWS ? "javaws.exe" : "javaws").toString(),
+                        "-Xnosplash", "-wait"));
+                String flag = null;
+                if (file.insyde) {
+                    Files.write(security, policy(file.media).getBytes(US_ASCII), CREATE_NEW);
+                    checkJava(security, file.media, log);
+                    flag = "-Djava.security.properties=" + security.toUri().toASCIIString();
+                    command.add("-J" + flag);
+                } else {
+                    require(Files.isRegularFile(Paths.get(command.get(0))), "Java Web Start is missing. Run setup again.");
+                    log.accept("Java Web Start descriptor check passed.");
+                }
                 if (!checkOnly) {
-                    String flag = "-Djava.security.properties=" + security.toUri().toASCIIString();
-                    ProcessBuilder process = new ProcessBuilder(JAVA_BIN.resolve("javaws.exe").toString(),
-                            "-Xnosplash", "-wait", "-J" + flag, jnlp.toString());
+                    command.add(jnlp.toString());
+                    ProcessBuilder process = new ProcessBuilder(command);
                     configureJava(process);
-                    process.environment().put("JAVA_TOOL_OPTIONS", flag);
+                    if (flag != null) process.environment().put("JAVA_TOOL_OPTIONS", flag);
                     run(process, null, log);
                 }
             }
@@ -331,7 +455,7 @@ public final class Kvm {
         String command = args.length == 0 ? "" : args[0];
         if ("help".equals(command) || "--help".equals(command)) {
             System.out.println("kvm [FILE]        Open the latest or specified console JNLP\n"
-                    + "kvm check [FILE]  Validate a JNLP and Java ciphers\n"
+                    + "kvm check [FILE]  Validate a JNLP and Java compatibility\n"
                     + "kvm add [HOST]    Confirm a trusted Java exception\n"
                     + "jsec              Open Java Settings");
             return;
@@ -339,9 +463,12 @@ public final class Kvm {
         if ("security".equals(command)) { settings(); return; }
         if ("add".equals(command)) {
             require(args.length <= 2, "Expected kvm add [HOST].");
-            String origin = args.length == 1 ? validate(latest(), WINDOWS).site
+            String origin = args.length == 1 ? latest().site
                     : site(new URI(args[1].contains("://") ? args[1] : "https://" + args[1]));
-            if (confirm("Allow Java applications from " + origin + " through the exception list?")) {
+            if (MAC) {
+                Process process = new ProcessBuilder(macCommand("kvm").toString(), "add", origin).inheritIO().start();
+                require(process.waitFor() == 0, "Could not update the Java exception list.");
+            } else if (confirm("Allow Java applications from " + origin + " through the exception list?")) {
                 addException(origin, System.out::println);
             }
             return;
@@ -349,7 +476,8 @@ public final class Kvm {
         boolean check = "check".equals(command) || "--check".equals(command);
         int first = check ? 1 : 0;
         require(args.length - first <= 1, "Choose one JNLP file.");
-        Launch file = validate(args.length == first ? latest() : Paths.get(args[first]), WINDOWS);
+        Launch file = args.length == first ? latest() : validate(Paths.get(args[first]), WINDOWS);
+        System.out.println("Selected file: " + file.file.getFileName() + " (" + file.title + ")");
         if (check || confirm("Run viewer code from " + file.site + "?")) launch(file, check, System.out::println);
     }
 
