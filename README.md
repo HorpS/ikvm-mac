@@ -4,7 +4,7 @@ Launch the Insyde Java iKVM Viewer from a downloaded JNLP. The launcher selects 
 
 ## Setup
 
-Open [Install-KVM.command](Install-KVM.command) on your Mac. You can use the standalone file from a ZIP archive or download the repository. Double-click the installer in Finder, or run this command from its directory.
+Download [Install-KVM.zip](https://github.com/HorpS/ikvm-mac/releases/latest/download/Install-KVM.zip), extract it, and double-click `Install-KVM.command` in Finder. You can also run the installer from Terminal.
 
 ```sh
 /bin/zsh -f Install-KVM.command
@@ -16,13 +16,13 @@ Setup installs the following automatically.
 - Oracle Java 8 x64 with Java Web Start if a compatible runtime is missing. Java comes directly from Oracle, and its installer signature is checked before installation.
 - The `kvm` and `jsec` commands in `~/.local/bin`, with the PATH entry for zsh.
 
-When a dependency is missing, follow the Apple license prompt, confirm the applicable [Oracle Java SE license](https://www.java.com/otnlicense/), and enter your macOS administrator password if prompted. An existing incompatible Oracle Java plug-in may be replaced. Business users need the appropriate Oracle Java license. The installer was tested with Java 8u513.
+When a dependency is missing, follow the Apple license prompt, confirm the applicable [Oracle Java SE license](https://www.java.com/otnlicense/), and enter your macOS administrator password if prompted. An existing incompatible Oracle Java plug-in may be replaced. Business users need the appropriate Oracle Java license. The launcher was developed and tested locally with Java 8u513. Fresh dependency installation was exercised with simulated system tools.
 
 When setup completes, open a new Terminal or iTerm tab. To update, run the latest installer again. A compatible installed Java runtime and Rosetta are reused.
 
 ## Usage
 
-Download a fresh JNLP from a BMC you administer and run `kvm`. The launcher validates the file and Java cipher configuration automatically. Check the displayed host before confirming. Keep the terminal open during the session.
+Download a fresh JNLP from a BMC you administer and run `kvm`. The launcher validates the file and Java cipher configuration automatically. The temporary JNLP requests the exact installed Intel Java 8 runtime to avoid selecting a competing Java version. Check the displayed host before confirming. Keep the terminal open during the session.
 
 | Command | Action |
 | --- | --- |
@@ -48,8 +48,12 @@ The launcher includes a small Java VM agent that automatically compensates for t
 
 ## Offline tests
 
-With Python 3, run `python3 tests/installer.py` to exercise first-time dependency installation, signature checks, and repeat installs using simulated system tools. With the x64 Java 8 runtime installed, run `python3 tests/offline.py` to verify command setup, launch validation and the embedded agent with a temporary home directory and synthetic launch files.
+With Python 3, run `python3 tests/installer.py` to exercise first-time dependency installation, signature checks, and repeat installs using simulated system tools. With the x64 Java 8 runtime installed, run `python3 tests/offline.py` to verify command setup, launch validation, Java Web Start runtime selection with competing JRE entries, and the embedded agent with a temporary home directory and synthetic launch files.
 
 ## Uninstall
 
 Remove the installed `kvm` and `jsec` scripts from `~/.local/bin`. If setup added a PATH line to `~/.zshrc`, remove that line only if no other commands need it. Review saved site exceptions separately.
+
+## License
+
+The source code is available under the [MIT License](LICENSE). Oracle Java and the Insyde viewer are governed by their respective licenses. The launcher downloads Java from Oracle and the viewer from the user’s management interface.
