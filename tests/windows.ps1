@@ -56,9 +56,24 @@ try {
     $launcherSource = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($launcherMatches[1].Groups[1].Value))
     $null = Parse-Script $launcherSource
 
-    # Run the batch loader itself against a harmless substitute payload.
+    # Exercise the architecture guard extracted from the actual installer.
+    $guard = $setupAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-CompatibleWindows'}, $true)
+    Assert-True ($null -ne $guard) 'Windows architecture check missing.'
+    . ([scriptblock]::Create($guard.Extent.Text))
+    Assert-CompatibleWindows -Is64Bit $true -Architecture AMD64 -NativeArchitecture '' -BuildNumber 19045
+    Assert-CompatibleWindows -Is64Bit $true -Architecture ARM64 -BuildNumber 22000
+    Assert-CompatibleWindows -Is64Bit $true -Architecture x86 -NativeArchitecture ARM64 -BuildNumber 26100
+    $rejected = $false
+    try { Assert-CompatibleWindows -Is64Bit $true -Architecture ARM64 -BuildNumber 19045 } catch { $rejected = $true }
+    Assert-True $rejected 'Windows 10 ARM was accepted without x64 emulation.'
+    $rejected = $false
+    try { Assert-CompatibleWindows -Is64Bit $false -Architecture x86 -BuildNumber 19045 } catch { $rejected = $true }
+    Assert-True $rejected '32-bit Windows was accepted.'
+
+    # Run the batch loader and the real guard on the current Windows machine.
     $probe = Join-Path $temp 'Windows Installer Probe.cmd'
-    [IO.File]::WriteAllText($probe, $generated.Substring(0, $offset) + "`r`nWrite-Output 'Installer bootstrap OK'`r`n")
+    $probePayload = "`r`n`$ErrorActionPreference = 'Stop'`r`n" + $guard.Extent.Text + "`r`nAssert-CompatibleWindows`r`nWrite-Output 'Installer bootstrap OK'`r`n"
+    [IO.File]::WriteAllText($probe, $generated.Substring(0, $offset) + $probePayload)
     $output = & cmd.exe /d /c "`"$probe`""
     Assert-True ($LASTEXITCODE -eq 0 -and ($output -match 'Installer bootstrap OK')) 'Batch installer could not execute its payload.'
 

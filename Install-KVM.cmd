@@ -147,9 +147,28 @@ function Install-Shortcut {
     }
 }
 
-if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
-    throw 'This installer targets Intel/AMD 64-bit Windows 10 and 11.'
+function Assert-CompatibleWindows {
+    param(
+        [bool]$Is64Bit = [Environment]::Is64BitOperatingSystem,
+        [string]$Architecture = $env:PROCESSOR_ARCHITECTURE,
+        [string]$NativeArchitecture = $env:PROCESSOR_ARCHITEW6432,
+        [int]$BuildNumber = 0
+    )
+    if (-not $Is64Bit) {
+        throw 'RackPorter requires 64-bit Windows.'
+    }
+    if ($Architecture -eq 'ARM64' -or $NativeArchitecture -eq 'ARM64') {
+        if (-not $BuildNumber) {
+            $BuildNumber = [int](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber).CurrentBuildNumber
+        }
+        if ($BuildNumber -lt 22000) {
+            throw 'Windows on ARM requires Windows 11 for Intel x64 Java emulation.'
+        }
+        Write-Host 'Windows on ARM detected. Setup will use Intel x64 Java through Windows emulation.'
+    }
 }
+
+Assert-CompatibleWindows
 Write-Host 'RackPorter for Windows setup'
 $java = Get-CompatibleJava
 if (-not $java) {

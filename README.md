@@ -1,21 +1,21 @@
 # RackPorter
 
-A remote server console launcher for macOS and Windows x64. Currently supports the Insyde Java iKVM Viewer. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The latest `launch*.jnlp` in Downloads is selected automatically.
+A remote server console launcher for macOS and 64-bit Windows. Currently supports the Insyde Java iKVM Viewer. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The latest `launch*.jnlp` in Downloads is selected automatically.
 
 ## Setup
 
 | Platform | Installer |
 | --- | --- |
 | macOS (Intel and Apple silicon) | [Install-KVM.zip](https://github.com/HorpS/rackporter/releases/latest/download/Install-KVM.zip) |
-| Windows 10/11 (Intel or AMD x64) | [Install-KVM-Windows.zip](https://github.com/HorpS/rackporter/releases/latest/download/Install-KVM-Windows.zip) |
+| Windows 10/11 (Intel or AMD x64), Windows 11 (ARM64) | [Install-KVM-Windows.zip](https://github.com/HorpS/rackporter/releases/latest/download/Install-KVM-Windows.zip) |
 
-Extract the archive and double-click `Install-KVM.command` on macOS or `Install-KVM.cmd` on Windows. Setup checks for a compatible Intel Oracle Java 8 runtime with Java Web Start, downloads and verifies the official installer when needed, and installs the desktop launcher and command-line shortcuts. Apple silicon Macs also require Rosetta, which setup installs when needed.
+Extract the archive and double-click `Install-KVM.command` on macOS or `Install-KVM.cmd` on Windows. Setup checks for a compatible Intel Oracle Java 8 runtime with Java Web Start, downloads and verifies the official installer when needed, and installs the desktop launcher and command-line shortcuts. Apple silicon Macs also require Rosetta, which setup installs when needed. Windows 11 on ARM uses its built-in x64 emulation for Java and the viewer.
 
 When a dependency is missing, follow the Apple license prompt where applicable, confirm the applicable [Oracle Java SE license](https://www.java.com/otnlicense/), and approve administrator access if prompted. Business users need the appropriate Oracle Java license. A compatible installed Java runtime is reused.
 
 On macOS, open **RackPorter** in your user Applications folder. On Windows, use the **RackPorter** desktop or Start menu shortcut. For an update, run the latest installer again.
 
-The launcher was developed with Oracle Java 8u513. Windows support targets the same Insyde AES-256 console profile and is initially available as a preview; a live Windows BMC session has not been verified.
+The launcher was developed with Oracle Java 8u513. Windows support targets the same Insyde AES-256 console profile and is available as a preview. Live BMC console sessions on Windows and Oracle Java installation on Windows on ARM remain unverified.
 
 ## Usage
 
@@ -51,7 +51,7 @@ The desktop app source is in [app/](app/), and the Windows bootstrap source is i
 
 With Python 3, run `python3 tests/installer.py` to exercise first-time dependency installation, signature checks, and repeat installs using simulated system tools. With the x64 Java 8 runtime installed, run `python3 tests/offline.py` to verify command setup, launch validation, Java Web Start runtime selection with competing JRE entries, and the embedded agent with a temporary home directory and synthetic launch files.
 
-The Windows CI workflow compiles the Java 8 application and runs the offline launcher and PowerShell installer checks on Windows.
+The Windows CI workflow compiles the Java 8 application and runs the offline launcher and PowerShell installer checks on Windows x64 and Windows 11 ARM64, using x64 Java on both.
 
 ## Uninstall
 

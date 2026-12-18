@@ -16,13 +16,18 @@ permissions:
 
 jobs:
   offline:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '8'
+          architecture: x64
       - name: Compile Java 8 desktop source
         shell: pwsh
         run: |
