@@ -2,9 +2,11 @@
 import base64
 import gzip
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC = ROOT / "Install-KVM.command"
@@ -30,6 +32,68 @@ def test_hid_agent(work):
     assert result.returncode == 0, (result.stdout, result.stderr)
 
 
+
+def test_runtime_selection(work):
+    # Exercise the actual XSLT and Oracle's runtime selector against multiple JRE records.
+    runtime = re.search(r'^JAVA_VERSION="(1\.8\.0_[0-9]+)"$',
+                        (JRE / "release").read_text(), re.M)[1]
+    stylesheet = work / "runtime.xsl"
+    payload = MAC.read_text().split("<<'RUNTIME_XSL'\n", 1)[1].split("\nRUNTIME_XSL\n", 1)[0]
+    stylesheet.write_text(payload)
+    original = work / "original.jnlp"
+    original.write_text(DOC.replace('<resources>', '<resources><j2se version="1.6.0+" initial-heap-size="32M" max-heap-size="128M"/>', 1))
+    pinned = work / "pinned.jnlp"
+    with pinned.open("w") as output:
+        subprocess.run(["xsltproc", "--nonet", "--stringparam", "runtime", runtime,
+                        stylesheet, original], check=True, stdout=output)
+    old_doc = ET.parse(original).getroot()
+    new_doc = ET.parse(pinned).getroot()
+    assert [arg.text for arg in old_doc.findall("application-desc/argument")] == [arg.text for arg in new_doc.findall("application-desc/argument")]
+    resources = new_doc.find("resources")
+    assert resources.get("arch") == "x86_64"
+    j2se = resources.find("j2se")
+    assert j2se.attrib == {"version": runtime, "href": "http://java.sun.com/products/autodl/j2se",
+                          "initial-heap-size": "32M", "max-heap-size": "128M"}
+    assert new_doc.find("resources/jar").attrib == old_doc.find("resources/jar").attrib
+
+    other = work / "other/bin/java"
+    other.parent.mkdir(parents=True)
+    other.symlink_to(JRE / "bin/java")
+    js = work / "runtime-test.js"
+    js.write_text("""var J = Java.type('com.sun.deploy.config.JREInfo');
+var F = Java.type('com.sun.javaws.jnl.LaunchDescFactory');
+var P = Java.type('java.util.Properties');
+var S = Java.type('java.lang.System');
+var props = new P();
+var actual = S.getProperty('java.home') + '/bin/java';
+var runtime = S.getProperty('java.version');
+var newer = '1.8.0_' + (Number(runtime.split('_')[1]) + 2);
+var other = S.getenv('IKVM_TEST_OTHER');
+function add(i, path, version, arch) {
+  var fields = {path:path, product:version, platform:'1.8', osarch:arch, osname:'Mac OS X',
+                enabled:'true', registered:'true', location:'http://java.sun.com/products/autodl/j2se', args:''};
+  Object.keys(fields).forEach(function(k) { props.setProperty('deployment.javaws.jre.'+i+'.'+k, fields[k]); });
+}
+add(0, actual, runtime, 'x86_64');
+add(1, actual, runtime, 'aarch64'); // stale registration for the former ARM plug-in
+add(2, other, newer, 'x86_64');
+J.initialize(props, new P());
+var base = new java.net.URL('https://bmc.example:8443/');
+function select(file) {
+  var data = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file));
+  return F.buildDescriptor(data, base, base).selectJRE(false);
+}
+if (String(select(S.getenv('IKVM_TEST_ORIGINAL')).getPath()) !== String(other)) throw Error('Competing runtime was not matched in the test');
+var chosen = select(S.getenv('IKVM_TEST_PINNED'));
+if (String(chosen.getPath()) !== String(actual) || String(chosen.getOSArch()) !== 'x86_64') throw Error('Incorrect runtime selected');
+""")
+    env = dict(os.environ, IKVM_TEST_OTHER=str(other), IKVM_TEST_ORIGINAL=str(original),
+               IKVM_TEST_PINNED=str(pinned))
+    result = subprocess.run([JRE / "bin/jjs", "-cp", f'{JRE}/lib/deploy.jar:{JRE}/lib/javaws.jar', js],
+                            env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+
+
 def test(home, command, exceptions):
     env = dict(os.environ, HOME=str(home), ZDOTDIR=str(home))
 
@@ -50,7 +114,8 @@ def test(home, command, exceptions):
     file.parent.mkdir()
     file.write_text(DOC)
     assert "kvm add" in run("help")
-    assert "passed" in run("check")
+    checked = run("check")
+    assert "Requested Oracle Java" in checked and "Intel x86_64" in checked and "passed" in checked
     assert "Run viewer code from https://bmc.example:8443/" in run(answer="n\n")
     run("add", answer="n\n")
     assert not exceptions.exists()
@@ -85,6 +150,7 @@ def test(home, command, exceptions):
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     test_hid_agent(root)
+    test_runtime_selection(root)
     mac = root / "Mac home"
     mac.mkdir()
     test(mac, [MAC], mac / "Library/Application Support/Oracle/Java/Deployment/security/exception.sites")

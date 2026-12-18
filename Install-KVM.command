@@ -10,7 +10,8 @@ javaws="$jre/bin/javaws"
 java_ready() {
   [[ -x "$jre/bin/java" && -x "$javaws" && -x "$jre/bin/jcontrol" && -x "$jre/bin/jjs" && -r "$jre/lib/security/java.security" ]] &&
     grep -Eq '^JAVA_VERSION="1\.8\.0_[0-9]+"$' "$jre/release" 2>/dev/null &&
-    grep -q '^OS_ARCH="x86_64"' "$jre/release" 2>/dev/null
+    grep -q '^OS_ARCH="x86_64"' "$jre/release" 2>/dev/null &&
+    grep -Fq 'TLS_RSA_*' "$jre/lib/security/java.security"
 }
 ensure_rosetta() {
   if [[ "$(uname -m)" == arm64 ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
@@ -29,7 +30,7 @@ oracle_x64_url() {
 install_java() (
   local answer setup_dir mount_point package signature url
   local mounted=0
-  print 'Oracle Java 8 x64 with Web Start is required.'
+  print 'A compatible Oracle Java 8 x64 runtime with Web Start is required.'
   if [[ -d "$jre" ]]; then
     print 'The x64 installer may replace the existing Oracle Java plug-in.'
   fi
@@ -167,7 +168,7 @@ else
 fi
 [[ -f "$src" && ! -L "$src" && -O "$src" && "$src" == *.jnlp && $(stat -f %z "$src") -lt 1048576 ]] || fail 'Choose your own regular JNLP file.'
 work=$(mktemp -d /tmp/insyde-ikvm.XXXXXXXX)
-trap 'rm -f "$work/launch.jnlp" "$work/viewer.security" "$work/check.js" "$work/hid-fix.dylib"; rmdir "$work"' EXIT
+trap 'rm -f "$work/launch.jnlp" "$work/viewer.security" "$work/check.js" "$work/hid-fix.dylib" "$work/runtime.xsl" "$work/launch-pinned.jnlp"; rmdir "$work"' EXIT
 cat "$src" > "$work/launch.jnlp"
 jnlp="$work/launch.jnlp"
 if LC_ALL=C /usr/bin/perl -0777 -ne 'exit(/<!DOCTYPE|\x00/i ? 0 : 1)' "$jnlp"; then fail 'Unexpected JNLP document type.'; fi
@@ -196,6 +197,40 @@ if [[ "$mode" == add ]]; then
   add_site "${origin%%/*}"
   exit 0
 fi
+# Pin the local descriptor to the specific installed Intel JRE. The vendor's
+# usual 1.6.0+ request can match a different registered Java installation.
+runtime_version=$(sed -nE 's/^JAVA_VERSION="(1\.8\.0_[0-9]+)"$/\1/p' "$jre/release")
+[[ "$runtime_version" =~ '^1\.8\.0_[0-9]+$' ]] || fail 'Could not identify the installed Java 8 update.'
+cat > "$work/runtime.xsl" <<'RUNTIME_XSL'
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:param name="runtime"/>
+  <xsl:output method="xml" encoding="UTF-8"/>
+  <xsl:template match="@*|node()">
+    <xsl:copy><xsl:apply-templates select="@*|node()"/></xsl:copy>
+  </xsl:template>
+  <xsl:template match="jnlp/resources[jar[@href='iKVM.jar']]">
+    <xsl:copy>
+      <xsl:apply-templates select="@*[name()!='arch']"/>
+      <xsl:attribute name="arch">x86_64</xsl:attribute>
+      <xsl:if test="not(/jnlp/resources/j2se)">
+        <j2se version="{$runtime}" href="http://java.sun.com/products/autodl/j2se"/>
+      </xsl:if>
+      <xsl:apply-templates select="node()"/>
+    </xsl:copy>
+  </xsl:template>
+  <xsl:template match="j2se">
+    <xsl:copy>
+      <xsl:apply-templates select="@*[name()!='version' and name()!='href']"/>
+      <xsl:attribute name="version"><xsl:value-of select="$runtime"/></xsl:attribute>
+      <xsl:attribute name="href">http://java.sun.com/products/autodl/j2se</xsl:attribute>
+      <xsl:apply-templates select="node()"/>
+    </xsl:copy>
+  </xsl:template>
+</xsl:stylesheet>
+RUNTIME_XSL
+xsltproc --nonet --stringparam runtime "$runtime_version" "$work/runtime.xsl" "$jnlp" > "$work/launch-pinned.jnlp" || fail 'Could not prepare the Java 8 launch descriptor.'
+mv "$work/launch-pinned.jnlp" "$jnlp"
+print -r -- "Requested Oracle Java $runtime_version (Intel x86_64)."
 # Retain all other disabled algorithms, including TLS 1.0 and TLS 1.1.
 # Replace the RSA wildcard with all other usable static RSA suites on this JRE.
 IKVM_MEDIA_MODE="$vm_mode" perl -0777 -ne '
@@ -265,6 +300,6 @@ KOAex7l/jHkp5lcw78b8K8SXL8Rlo8A3mlr4PwUUlkjpQuQf0/h8TJxN4/Mh3DsMvNvAeQP3G7hs
 HID_FIX
 # END GENERATED HID FIX
 export JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -agentpath:$work/hid-fix.dylib"
-export JAVAWS_HOME="$jre"
-"$javaws" -Xnosplash -wait "-J-Djava.security.properties=$work/viewer.security" "$jnlp" 2>&1 |
+export JAVA_HOME="$jre" JAVAWS_HOME="$jre"
+arch -x86_64 "$javaws" -Xnosplash -wait "-J-Djava.security.properties=$work/viewer.security" "$jnlp" 2>&1 |
   perl -ne 'BEGIN { $| = 1 } next if /(?:session(?:\s*id)?|one[- ]time token|password|authorization|cookie)\s*[:=]/i; print'

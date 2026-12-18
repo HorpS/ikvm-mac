@@ -58,14 +58,14 @@ elif name == "pkgutil":
 elif name == "sudo":
     assert args[0] == "/usr/sbin/installer" and args[1] == "-pkg"
     assert args[3:] == ["-target", "/"]
-    (jre / "bin").mkdir(parents=True)
-    (jre / "lib/security").mkdir(parents=True)
+    (jre / "bin").mkdir(parents=True, exist_ok=True)
+    (jre / "lib/security").mkdir(parents=True, exist_ok=True)
     for name in ("java", "javaws", "jcontrol", "jjs"):
         program = jre / "bin" / name
         program.write_text("#!/bin/sh\nexit 0\n")
         program.chmod(0o700)
     (jre / "release").write_text('JAVA_VERSION="1.8.0_513"\nOS_ARCH="x86_64"\n')
-    (jre / "lib/security/java.security").touch()
+    (jre / "lib/security/java.security").write_text("jdk.tls.disabledAlgorithms=SSLv3, TLS_RSA_*\n")
 else:
     raise AssertionError(name)
 '''
@@ -118,6 +118,15 @@ with tempfile.TemporaryDirectory() as folder:
     assert "already installed" in run(launcher, env)
     assert (fresh / "calls").read_text().splitlines().count("sudo") == 1
     assert (home / ".zshrc").read_text().count("export PATH") == 1
+
+    # A previously installed ARM runtime or an obsolete TLS policy is replaced.
+    release = fresh / "jre/release"
+    release.write_text(release.read_text().replace('OS_ARCH="x86_64"', 'OS_ARCH="aarch64"'))
+    assert "Setup complete" in run(launcher, env, "yes\n")
+    assert (fresh / "calls").read_text().splitlines().count("sudo") == 2
+    (fresh / "jre/lib/security/java.security").write_text("jdk.tls.disabledAlgorithms=SSLv3\n")
+    assert "Setup complete" in run(launcher, env, "yes\n")
+    assert (fresh / "calls").read_text().splitlines().count("sudo") == 3
 
     rejected = root / "rejected"
     launcher, home, env = setup(rejected)
