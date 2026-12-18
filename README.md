@@ -1,28 +1,27 @@
-# iKVM for Mac
+# Insyde iKVM Launcher
 
-Launch the Insyde Java iKVM Viewer from a downloaded JNLP. The launcher selects the newest `launch*.jnlp` in Downloads, checks its format and shows the HTTPS address for confirmation before starting Java Web Start.
+A desktop launcher for the legacy Insyde Java iKVM Viewer on macOS and Windows x64. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The latest `launch*.jnlp` in Downloads is selected automatically.
 
 ## Setup
 
-Download [Install-KVM.zip](https://github.com/HorpS/ikvm-mac/releases/latest/download/Install-KVM.zip), extract it, and double-click `Install-KVM.command` in Finder. You can also run the installer from Terminal.
+| Platform | Installer |
+| --- | --- |
+| macOS (Intel and Apple silicon) | [Install-KVM.zip](https://github.com/HorpS/ikvm-mac/releases/latest/download/Install-KVM.zip) |
+| Windows 10/11 (Intel or AMD x64) | [Install-KVM-Windows.zip](https://github.com/HorpS/ikvm-mac/releases/latest/download/Install-KVM-Windows.zip) |
 
-```sh
-/bin/zsh -f Install-KVM.command
-```
+Extract the archive and double-click `Install-KVM.command` on macOS or `Install-KVM.cmd` on Windows. Setup checks for a compatible Intel Oracle Java 8 runtime with Java Web Start, downloads and verifies the official installer when needed, and installs the desktop launcher and command-line shortcuts. Apple silicon Macs also require Rosetta, which setup installs when needed.
 
-Setup installs the following automatically.
+When a dependency is missing, follow the Apple license prompt where applicable, confirm the applicable [Oracle Java SE license](https://www.java.com/otnlicense/), and approve administrator access if prompted. Business users need the appropriate Oracle Java license. A compatible installed Java runtime is reused.
 
-- Rosetta on Apple silicon Macs if required by the Intel viewer libraries.
-- Oracle Java 8 x64 with Java Web Start if a compatible runtime is missing. Java comes directly from Oracle, and its installer signature is checked before installation.
-- The `kvm` and `jsec` commands in `~/.local/bin`, with the PATH entry for zsh.
+On macOS, open **iKVM Launcher** in your user Applications folder. On Windows, use the **iKVM Launcher** desktop or Start menu shortcut. For an update, run the latest installer again.
 
-When a dependency is missing, follow the Apple license prompt, confirm the applicable [Oracle Java SE license](https://www.java.com/otnlicense/), and enter your macOS administrator password if prompted. An existing incompatible Oracle Java plug-in may be replaced. Business users need the appropriate Oracle Java license. The launcher was developed and tested locally with Java 8u513. Fresh dependency installation was exercised with simulated system tools.
-
-When setup completes, open a new Terminal or iTerm tab. To update, run the latest installer again. A compatible installed Java runtime and Rosetta are reused.
+The launcher was developed with Oracle Java 8u513. Windows support targets the same Insyde AES-256 console profile and is initially available as a preview; a live Windows BMC session has not been verified.
 
 ## Usage
 
-Download a fresh JNLP from a BMC you administer and run `kvm`. The launcher validates the file and Java cipher configuration automatically. The temporary JNLP requests the exact installed Intel Java 8 runtime to avoid selecting a competing Java version. Check the displayed host before confirming. Keep the terminal open during the session.
+Download a fresh JNLP from a BMC you administer, then open **iKVM Launcher** and click **Open console**. Use **Browse** to choose a specific file or **Latest download** to select the newest one. Verify the displayed management address before confirming. The launcher validates the JNLP and Java cipher configuration automatically and requests the exact installed Intel Java runtime. Keep the launcher open while the console runs.
+
+If Java blocks a trusted site, use **Add Java exception** or **Java settings**. The command-line alternatives are available in a new terminal window.
 
 | Command | Action |
 | --- | --- |
@@ -36,7 +35,7 @@ Download a fresh JNLP from a BMC you administer and run `kvm`. The launcher vali
 
 ## macOS keyboard compatibility
 
-The launcher includes a small Java VM agent that automatically compensates for the keyboard lock LED memory-management defect in the inspected Insyde 2.5.14 macOS native library. It recognizes that specific build and adjusts one library import at runtime. The fix runs automatically during the usual `kvm` launch and requires no additional setup. The agent source is in [native/hid_fix.c](native/hid_fix.c); maintainers can regenerate the embedded payload with `python3 native/build_hid_fix.py` and the Xcode command line tools.
+The macOS launcher includes a small Java VM agent that automatically compensates for the keyboard lock LED memory-management defect in the inspected Insyde 2.5.14 macOS native library. It recognizes that specific build and adjusts one library import at runtime. The fix runs automatically during the usual `kvm` launch and requires no additional setup. The agent source is in [native/hid_fix.c](native/hid_fix.c); maintainers can regenerate the embedded payload with `python3 native/build_hid_fix.py` and the Xcode command line tools.
 
 ## Security
 
@@ -48,11 +47,15 @@ The launcher includes a small Java VM agent that automatically compensates for t
 
 ## Offline tests
 
+The desktop app source is in [app/](app/), and the Windows bootstrap source is in [windows/](windows/). Run `python3 app/build.py` with a JDK that supports `javac --release 8` to rebuild the app and both installer payloads.
+
 With Python 3, run `python3 tests/installer.py` to exercise first-time dependency installation, signature checks, and repeat installs using simulated system tools. With the x64 Java 8 runtime installed, run `python3 tests/offline.py` to verify command setup, launch validation, Java Web Start runtime selection with competing JRE entries, and the embedded agent with a temporary home directory and synthetic launch files.
+
+The Windows CI workflow compiles the Java 8 application and runs the offline launcher and PowerShell installer checks on Windows.
 
 ## Uninstall
 
-Remove the installed `kvm` and `jsec` scripts from `~/.local/bin`. If setup added a PATH line to `~/.zshrc`, remove that line only if no other commands need it. Review saved site exceptions separately.
+On macOS, remove `~/Applications/iKVM Launcher.app` and the installed `kvm` and `jsec` scripts in `~/.local/bin`. On Windows, remove the iKVM Launcher shortcuts and `%LOCALAPPDATA%\Programs\Insyde-iKVM`. Review the corresponding shell PATH entries and saved Java site exceptions separately.
 
 ## License
 

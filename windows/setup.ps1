@@ -1,0 +1,102 @@
+$ErrorActionPreference = 'Stop'
+# @RUNTIME_FUNCTIONS@
+
+function Get-OracleDownloadLink {
+    param([string]$Html)
+    $pattern = '<a\s+[^>]*href="(https://javadl\.oracle\.com/webapps/download/AutoDL\?BundleId=[0-9]+_[a-f0-9]+)"[^>]*>\s*Windows Offline\s*\(64-bit\)\s*</a>'
+    $links = [regex]::Matches($Html, $pattern, 'IgnoreCase')
+    if ($Html -notmatch 'Version\s+8\s+Update\s+\d+' -or $links.Count -ne 1) {
+        throw 'The official Java 8 x64 download link could not be found.'
+    }
+    return $links[0].Groups[1].Value
+}
+
+function Install-OracleJava {
+    Write-Host 'Oracle Java 8 x64 with Web Start is required.'
+    Write-Host 'Review the Oracle Java SE license: https://www.java.com/otnlicense/'
+    Write-Host 'Confirm that your use is covered by the applicable Oracle license.'
+    if ((Read-Host 'Accept the applicable license and install Java? [y/N]') -notmatch '^(y|yes)$') {
+        throw 'Java installation cancelled.'
+    }
+    $temp = Join-Path ([IO.Path]::GetTempPath()) ('ikvm-setup-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $temp | Out-Null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Write-Host 'Finding the Windows x64 Java 8 installer from Oracle...'
+        $page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.java.com/en/download/manual.jsp' -TimeoutSec 60
+        $url = Get-OracleDownloadLink $page.Content
+        $installer = Join-Path $temp 'java8-x64.exe'
+        Write-Host 'Downloading Java 8 x64 (about 75 MB)...'
+        $oldProgress = $ProgressPreference
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer -TimeoutSec 1200
+        } finally { $ProgressPreference = $oldProgress }
+        $signature = Get-AuthenticodeSignature -LiteralPath $installer
+        if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or
+            $signature.SignerCertificate.Subject -notmatch '(?i)(?:^|,\s*)O="?Oracle America, Inc\."?(?:,|$)') {
+            throw 'The downloaded Java installer signature is not trusted or does not belong to Oracle.'
+        }
+        Write-Host 'Installing Oracle Java. Approve the Windows administrator prompt if requested.'
+        $result = Start-Process -FilePath $installer -ArgumentList @('/s','REBOOT=Disable') -Verb RunAs -Wait -PassThru
+        if ($result.ExitCode -ne 0) { throw "Java installation failed (exit $($result.ExitCode)). Run setup again." }
+    } finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Install-Shortcut {
+    param([string]$Path, [string]$Launcher, [string]$JavaHome)
+    $shell = New-Object -ComObject WScript.Shell
+    if (Test-Path -LiteralPath $Path) {
+        $previous = $shell.CreateShortcut($Path)
+        if ($previous.Arguments -notlike "*$Launcher*") { throw "A different shortcut already exists at $Path." }
+    }
+    $shortcut = $shell.CreateShortcut($Path)
+    $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Launcher + '"'
+    $shortcut.WorkingDirectory = Split-Path -Parent $Launcher
+    $shortcut.IconLocation = (Join-Path $JavaHome 'bin\javaw.exe') + ',0'
+    $shortcut.Save()
+}
+
+if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
+    throw 'This installer targets Intel/AMD 64-bit Windows 10 and 11.'
+}
+Write-Host 'iKVM for Windows setup'
+$java = Get-CompatibleJava
+if (-not $java) {
+    Install-OracleJava
+    $java = Get-CompatibleJava
+    if (-not $java) { throw 'Compatible Oracle Java 8 x64 could not be verified after installation.' }
+} else { Write-Host "Oracle Java $($java.Version) x64 is already installed." }
+$verify = Start-Process -FilePath (Join-Path $java.Home 'bin\java.exe') -ArgumentList '-version' -NoNewWindow -Wait -PassThru
+if ($verify.ExitCode -ne 0) { throw 'The selected Java runtime did not start.' }
+
+$directory = Join-Path $env:LOCALAPPDATA 'Programs\Insyde-iKVM'
+$marker = Join-Path $directory '.ikvm-launcher'
+if (Test-Path -LiteralPath $directory) {
+    $item = Get-Item -LiteralPath $directory
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+        throw "An unrelated installation already exists at $directory."
+    }
+}
+New-Item -ItemType Directory -Path $directory -Force | Out-Null
+[IO.File]::WriteAllText($marker, 'Insyde iKVM Launcher')
+$jar = Join-Path $directory 'iKVM.jar'
+$launcher = Join-Path $directory 'Launcher.ps1'
+[IO.File]::WriteAllBytes($jar, [Convert]::FromBase64String('@JAR_BASE64@'))
+[IO.File]::WriteAllBytes($launcher, [Convert]::FromBase64String('@LAUNCHER_BASE64@'))
+$command = '@echo off' + "`r`n" + '"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0Launcher.ps1" -Cli '
+[IO.File]::WriteAllText((Join-Path $directory 'kvm.cmd'), $command + '%*' + "`r`n", [Text.Encoding]::ASCII)
+[IO.File]::WriteAllText((Join-Path $directory 'jsec.cmd'), $command + 'security' + "`r`n", [Text.Encoding]::ASCII)
+
+$programs = [Environment]::GetFolderPath('Programs')
+$desktop = [Environment]::GetFolderPath('DesktopDirectory')
+Install-Shortcut (Join-Path $programs 'iKVM Launcher.lnk') $launcher $java.Home
+if ($desktop) { Install-Shortcut (Join-Path $desktop 'iKVM Launcher.lnk') $launcher $java.Home }
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$entries = @($userPath -split ';' | Where-Object { $_ })
+if ($entries -notcontains $directory) {
+    [Environment]::SetEnvironmentVariable('Path', (($entries + $directory) -join ';'), 'User')
+}
+Write-Host 'Setup complete. Open iKVM Launcher from your desktop or Start menu.'
+& $launcher

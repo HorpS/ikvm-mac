@@ -108,6 +108,12 @@ def test(home, command, exceptions):
     assert (home / ".zshrc").read_text().count("export PATH") == 1
     assert (home / ".local/bin/jsec").read_bytes() == MAC.read_bytes()
     assert (home / ".local/bin/kvm").read_bytes() == MAC.read_bytes()
+    app = home / "Applications/iKVM Launcher.app/Contents"
+    assert (app / "MacOS/iKVM").is_file()
+    jar = app / "Resources/iKVM.jar"
+    result = subprocess.run([JRE / "bin/java", "-jar", jar, "--cli", "help"],
+                            env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0 and "kvm" in result.stdout, (result.stdout, result.stderr)
     command = [home / ".local/bin/kvm"]
 
     file = home / "Downloads/launch(1).jnlp"
