@@ -2,7 +2,7 @@
 
 A remote server console launcher for macOS and 64-bit Windows. Supports Insyde Java iKVM, Supermicro (ATEN iKVM), Quanta and other AMI MegaRAC JViewer BMCs, Dell iDRAC, and other compatible Java Web Start remote console applications. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The newest compatible console launch file in Downloads is selected automatically, regardless of its name or extension (for example `launch.jnlp (1)`, `viewer.jnlp.txt`, or `jviewer` with no extension).
 
-![KVMFuse desktop preview](app/preview.png)
+<p align="center"><img src="app/preview.png" alt="KVMFuse on macOS" width="500"></p>
 
 ## Setup
 
