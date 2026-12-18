@@ -1,6 +1,6 @@
 # KVMFuse
 
-A remote server console launcher for macOS and 64-bit Windows. Supports Insyde Java iKVM, Dell iDRAC, AMI JViewer, and other compatible Java Web Start remote console applications. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The newest compatible console `.jnlp` file in Downloads is selected automatically, regardless of its name.
+A remote server console launcher for macOS and 64-bit Windows. Supports Insyde Java iKVM, Supermicro (ATEN iKVM), Quanta and other AMI MegaRAC JViewer BMCs, Dell iDRAC, and other compatible Java Web Start remote console applications. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The newest compatible console `.jnlp` file in Downloads is selected automatically, regardless of its name.
 
 ![KVMFuse desktop preview](app/preview.png)
 
@@ -17,7 +17,7 @@ When a dependency is missing, follow the Apple license prompt where applicable, 
 
 On macOS, open **KVMFuse** in your user Applications folder. On Windows, use the **KVMFuse** desktop or Start menu shortcut. For an update, run the latest installer again. Setup recognises the earlier RackPorter and iKVM Launcher installations.
 
-The launcher was developed with Oracle Java 8u513. Insyde uses a viewer-specific AES-256 compatibility policy. Dell, AMI, and other Java Web Start applications use regular Java security settings. Windows support is available as a preview. Live BMC console sessions on Windows and Oracle Java installation on Windows on ARM remain unverified.
+The launcher was developed with Oracle Java 8u513. Insyde uses a viewer-specific AES-256 compatibility policy. Supermicro (ATEN) and AMI MegaRAC viewers, including Quanta, use a legacy BMC policy that allows TLS 1.0/1.1 and RSA key exchange in the viewer process only. Dell and other Java Web Start applications use regular Java security settings. Windows support is available as a preview. Live BMC console sessions on Windows and Oracle Java installation on Windows on ARM remain unverified.
 
 ## Usage
 
@@ -41,8 +41,8 @@ For Insyde viewers, the macOS launcher includes a small Java VM agent that autom
 
 ## Security
 
-- Obtain JNLP files only from trusted management interfaces. The launcher checks the descriptor format and restricts standard viewer JARs and native libraries to the same HTTPS management origin. Java downloads executable code and native libraries from the BMC. Check the publisher and certificate prompts. File validation cannot establish the safety of that code.
-- The Insyde compatibility setting permits legacy RSA AES-256 CBC and, if requested for virtual media, RSA AES-128 CBC in the viewer process tree. These suites lack forward secrecy. The installed Java security policy stays unchanged. See [Oracle's release notes](https://www.oracle.com/java/technologies/javase/8u481-relnotes.html).
+- Obtain JNLP files only from trusted management interfaces. The launcher checks the descriptor format and restricts standard viewer JARs and native libraries to the same management origin. Supermicro and some AMI/Quanta firmware publish an `http://` codebase; such viewers are accepted, shown with their `http://` address, and download over unencrypted HTTP. Java downloads executable code and native libraries from the BMC. Check the publisher and certificate prompts. File validation cannot establish the safety of that code.
+- The Insyde compatibility setting permits legacy RSA AES-256 CBC and, if requested for virtual media, RSA AES-128 CBC in the viewer process tree. These suites lack forward secrecy. The Supermicro and AMI/Quanta legacy setting also permits TLS 1.0 and 1.1 in the viewer process tree; RC4, 3DES, and other disabled algorithms remain disabled. The installed Java security policy stays unchanged. See [Oracle's release notes](https://www.oracle.com/java/technologies/javase/8u481-relnotes.html).
 - Use `kvm add` only if your organization allows it and Java blocks a trusted site. Close the Java Control Panel before adding an exception. Exceptions persist for the current Java user and may let applications run that would otherwise be blocked. Use `jsec` → **Security → Edit Site List** to remove them.
 - Treat launch files, Java logs and terminal output as sensitive. The filter for session values is best effort. Temporary launcher files are removed on normal exit. Java Web Start may keep its own cache.
 - The repository contains no Java runtime, vendor viewer binaries, live connection files, or exception list. The embedded compatibility agent is built from the included source.

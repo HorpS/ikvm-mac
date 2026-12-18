@@ -160,7 +160,10 @@ def test(home, command, exceptions):
     run("add", "second.example", answer="y\n")
     assert exceptions.read_text().splitlines() == [
         "https://existing.example", "https://second.example:443"]
-    for value in ("http://bmc.example", "*.example", "host:65536", "a.example/path"):
+    run("add", "http://legacy.example", answer="y\n")
+    assert exceptions.read_text().splitlines()[-1] == "http://legacy.example:80"
+    assert "Already listed" in run("add", "http://legacy.example:80")
+    for value in ("ftp://bmc.example", "*.example", "host:65536", "a.example/path"):
         run("add", value, valid=False)
     for invalid in (
         DOC.replace("https://bmc", "https://other"),

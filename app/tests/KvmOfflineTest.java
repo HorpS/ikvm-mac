@@ -35,6 +35,24 @@ public final class KvmOfflineTest {
         + "<application-desc><argument>-hostname</argument><argument>bmc.example</argument>"
         + "<argument>-kvmport</argument><argument>7578</argument></application-desc></jnlp>";
 
+    private static final String SUPERMICRO = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        + "<jnlp spec=\"1.0+\" codebase=\"http://bmc.example:80/\">"
+        + "<information><title>ATEN Java iKVM Viewer</title><vendor>ATEN</vendor><description>Java Web Start Application</description></information>"
+        + "<security><all-permissions/></security>"
+        + "<resources><property name=\"jnlp.packEnabled\" value=\"true\"/>"
+        + "<j2se version=\"1.6.0+\" initial-heap-size=\"128M\" max-heap-size=\"128M\" java-vm-args=\"-XX:PermSize=32M -XX:MaxPermSize=32M\"/>"
+        + "<jar href=\"iKVM__V1.69.38.0x0.jar\" download=\"eager\" main=\"true\"/></resources>"
+        + "<resources os=\"Windows\" arch=\"x86\"><nativelib href=\"libwin_x86__V1.0.5.jar\" download=\"eager\"/></resources>"
+        + "<resources os=\"Windows\" arch=\"amd64\"><nativelib href=\"libwin_x86_64__V1.0.5.jar\" download=\"eager\"/></resources>"
+        + "<resources os=\"Mac OS X\" arch=\"x86_64\"><nativelib href=\"libmac_x86_64__V1.0.5.jar\" download=\"eager\"/></resources>"
+        + "<application-desc main-class=\"tw.com.aten.ikvm.KVMMain\"><argument>bmc.example</argument><argument>user</argument>"
+        + "<argument>secret</argument><argument>null</argument><argument>63630</argument><argument>63631</argument>"
+        + "<argument>0</argument><argument>0</argument><argument>1</argument><argument>5900</argument><argument>623</argument>"
+        + "</application-desc></jnlp>";
+
+    private static final String QUANTA = AMI.replace("https://bmc.example:8443/Java", "http://bmc.example/Java")
+        .replace("American Megatrends, Inc.", "Quanta Computer Inc.");
+
     private static void verify(boolean condition) {
         if (!condition) throw new AssertionError("Unexpected result");
     }
@@ -99,6 +117,25 @@ public final class KvmOfflineTest {
                 verify(doc.getElementsByTagName("icon").getLength() == 0);
                 verify(Arrays.equals(Files.readAllBytes(file), descriptor.getBytes(UTF_8)));
             }
+            for (String descriptor : Arrays.asList(SUPERMICRO, QUANTA, AMI)) {
+                Files.write(file, descriptor.getBytes(UTF_8));
+                Kvm.Launch legacy = Kvm.validate(file, true);
+                verify(!legacy.insyde && legacy.console && legacy.legacyTls);
+                Kvm.writePinned(legacy, pinned, "1.8.0_513");
+                verify(Kvm.parse(Files.readAllBytes(pinned)).getElementsByTagName("j2se").item(0)
+                    .getAttributes().getNamedItem("java-vm-args") == null);
+            }
+            Files.write(file, SUPERMICRO.getBytes(UTF_8));
+            verify(Kvm.validate(file, false).site.equals("http://bmc.example:80"));
+            Files.write(file, DELL.getBytes(UTF_8));
+            verify(!Kvm.validate(file, true).legacyTls);
+            String legacyPolicy = Kvm.legacyPolicy();
+            verify(!legacyPolicy.matches("(?s).*(TLSv1[,.\\s]|TLSv1\\.1|TLS_RSA_\\*).*") && legacyPolicy.startsWith("jdk.tls.disabledAlgorithms="));
+            verify(Kvm.sameSite("http://bmc.example", "http://bmc.example:80"));
+            verify(!Kvm.sameSite("https://bmc.example", "http://bmc.example:80"));
+            reject(file, SUPERMICRO.replace("-XX:MaxPermSize=32M", "-javaagent:evil.jar"));
+            reject(file, SUPERMICRO.replace("iKVM__V1.69.38.0x0.jar", "https://bmc.example/iKVM.jar"));
+            reject(file, SUPERMICRO.replace("http://bmc.example:80/", "ftp://bmc.example/"));
             reject(file, DELL.replace("https://bmc.example/software/avctKVM.jar", "https://other.example/avctKVM.jar"));
             reject(file, DELL.replace("version=\"1.6+\"", "version=\"1.6+\" java-vm-args=\"-javaagent:unknown.jar\""));
             reject(file, DELL.replace("arch=\"amd64\"", "arch=\"x86\""));

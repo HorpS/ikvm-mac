@@ -50,9 +50,16 @@ public final class Kvm {
         final int kvmPort;
         final int mediaPort;
         final boolean media;
+        /** ATEN (Supermicro) and AMI MegaRAC (Quanta) viewers need the legacy BMC TLS policy. */
+        final boolean legacyTls;
 
         Launch(Path file, byte[] contents, String site, String title, boolean insyde,
                 boolean console, int kvmPort, int mediaPort, boolean media) {
+            this(file, contents, site, title, insyde, console, kvmPort, mediaPort, media, false);
+        }
+
+        Launch(Path file, byte[] contents, String site, String title, boolean insyde,
+                boolean console, int kvmPort, int mediaPort, boolean media, boolean legacyTls) {
             this.file = file;
             this.contents = contents;
             this.site = site;
@@ -62,6 +69,7 @@ public final class Kvm {
             this.kvmPort = kvmPort;
             this.mediaPort = mediaPort;
             this.media = media;
+            this.legacyTls = legacyTls;
         }
     }
 
@@ -123,12 +131,19 @@ public final class Kvm {
     }
 
     static String origin(URI uri) throws IOException {
+        return origin(uri, false);
+    }
+
+    /** Many Supermicro and older AMI/Quanta BMCs write an http:// codebase even when browsed over HTTPS. */
+    static String origin(URI uri, boolean allowHttp) throws IOException {
         String host = uri.getHost();
-        require("https".equalsIgnoreCase(uri.getScheme()) && host != null && uri.getUserInfo() == null
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        boolean http = allowHttp && "http".equals(scheme);
+        require(("https".equals(scheme) || http) && host != null && uri.getUserInfo() == null
                 && host.matches("[A-Za-z0-9.-]+") && !host.startsWith(".")
                 && !host.endsWith(".") && !host.contains(".."), "Expected a valid HTTPS management address.");
-        int value = uri.getPort() < 0 ? 443 : port(Integer.toString(uri.getPort()));
-        return "https://" + host.toLowerCase(Locale.ROOT) + ":" + value;
+        int value = uri.getPort() < 0 ? (http ? 80 : 443) : port(Integer.toString(uri.getPort()));
+        return (http ? "http://" : "https://") + host.toLowerCase(Locale.ROOT) + ":" + value;
     }
 
     static String site(URI uri) throws IOException {
@@ -187,14 +202,23 @@ public final class Kvm {
     private static Launch validateStandard(Path path, byte[] bytes, Document doc, XPath xpath,
             boolean windows, String title, String mainClass) throws Exception {
         String structure = "boolean(/jnlp[count(//application-desc)=1 and application-desc and count(resources/jar)>0"
-                + " and not(//extension | //installer-desc | //applet-desc | //component-desc | //@xml:base | //@java-vm-args)"
+                + " and not(//extension | //installer-desc | //applet-desc | //component-desc | //@xml:base)"
                 + " and not(//resources/*[not(self::j2se or self::java or self::jar or self::nativelib or self::property or self::package)])"
                 + " and not(//jar[not(parent::resources)] | //nativelib[not(parent::resources)])])";
         require("true".equals(xpath.evaluate(structure, doc)), "Unsupported Java Web Start application descriptor.");
         require(!title.isEmpty(), "The JNLP does not identify the application.");
+        NodeList vmArgs = (NodeList) xpath.evaluate("//@java-vm-args", doc, XPathConstants.NODESET);
+        for (int i = 0; i < vmArgs.getLength(); i++) {
+            // Supermicro sets -XX:PermSize/-XX:MaxPermSize; only memory sizing is accepted, and it is dropped at launch.
+            for (String arg : vmArgs.item(i).getNodeValue().trim().split("\\s+")) {
+                require(arg.isEmpty() || arg.matches("-XX:(Max)?PermSize=[0-9]{1,5}[kKmMgG]?|-X(ms|mx|ss)[0-9]{1,5}[kKmMgG]?"),
+                        "Unsupported Java options in the JNLP.");
+            }
+        }
         URI base = new URI(xpath.evaluate("/jnlp/@codebase", doc));
         require(base.getQuery() == null && base.getFragment() == null, "Unexpected management codebase.");
-        String origin = origin(base);
+        String origin = origin(base, true);
+        String vendor = xpath.evaluate("/jnlp/information/vendor", doc);
         StringBuilder identity = new StringBuilder(title).append(' ').append(mainClass);
         NodeList archives = (NodeList) xpath.evaluate("//jar | //nativelib", doc, XPathConstants.NODESET);
         boolean nativeLibraries = false;
@@ -207,8 +231,8 @@ public final class Kvm {
             URI resource;
             try { resource = base.resolve(new URI(href)); }
             catch (URISyntaxException error) { throw new IOException("Invalid Java resource address."); }
-            require(resource.getFragment() == null && origin(resource).equals(origin),
-                    "Java resources must be served by the displayed HTTPS management address.");
+            require(resource.getFragment() == null && origin(resource, true).equals(origin),
+                    "Java resources must be served by the displayed management address.");
             identity.append(' ').append(resource.getPath());
             boolean compatible = compatibleResources((Element) archive.getParentNode(), windows);
             if (archive.getTagName().equals("nativelib")) {
@@ -232,7 +256,9 @@ public final class Kvm {
             if (i + 1 < arguments.getLength() && arg.equals("-kvmport"))
                 kvmPort = displayPort(arguments.item(i + 1).getTextContent());
         }
-        return new Launch(path, bytes, origin, title, false, console, kvmPort, mediaPort, false);
+        boolean legacy = console && (identity + " " + vendor).toLowerCase(Locale.ROOT)
+                .matches("(?s).*(tw\\.com\\.aten|\\baten\\b|ikvm|supermicro|jviewer|american megatrends|com\\.ami\\.|quanta).*");
+        return new Launch(path, bytes, origin, title, false, console, kvmPort, mediaPort, false, legacy);
     }
 
     private static int displayPort(String value) {
@@ -269,6 +295,9 @@ public final class Kvm {
         if (!launch.insyde) {
             // Use the selected local snapshot and avoid registering vendor shortcuts.
             doc.getDocumentElement().removeAttribute("href");
+            // Permanent generation options do not exist on Java 8 and make Web Start relaunch the JVM.
+            NodeList vmArgs = (NodeList) xpath.evaluate("//*[@java-vm-args]", doc, XPathConstants.NODESET);
+            for (int i = 0; i < vmArgs.getLength(); i++) ((Element) vmArgs.item(i)).removeAttribute("java-vm-args");
             NodeList optional = (NodeList) xpath.evaluate("//information/icon | //information/shortcut | //information/association | //information/related-content | //information/homepage | /jnlp/update", doc, XPathConstants.NODESET);
             for (int i = 0; i < optional.getLength(); i++) {
                 Node node = optional.item(i);
@@ -291,6 +320,19 @@ public final class Kvm {
         }
         if (!media) other.add(RSA + "128_CBC_SHA");
         return "jdk.tls.disabledAlgorithms=" + disabled.replace("TLS_RSA_*", String.join(", ", other)) + "\n";
+    }
+
+    /**
+     * Supermicro (ATEN) and Quanta (AMI MegaRAC) BMCs commonly offer only TLS 1.0/1.1 or RSA key exchange,
+     * both for the viewer download and the KVM channel. Re-enable only those, for the viewer process tree.
+     */
+    static String legacyPolicy() throws IOException {
+        String disabled = Security.getProperty("jdk.tls.disabledAlgorithms");
+        require(disabled != null, "Java has no TLS policy. Run the KVMFuse installer again.");
+        Set<String> allowed = new HashSet<>(Arrays.asList("TLSv1", "TLSv1.1", "TLS_RSA_*"));
+        String list = Arrays.stream(disabled.split(",")).map(String::trim)
+                .filter(entry -> !entry.isEmpty() && !allowed.contains(entry)).collect(Collectors.joining(", "));
+        return "jdk.tls.disabledAlgorithms=" + list + "\n";
     }
 
     static void cipherCheck(boolean media) throws Exception {
@@ -363,6 +405,15 @@ public final class Kvm {
                     command.add("-J" + flag);
                 } else {
                     require(Files.isRegularFile(Paths.get(command.get(0))), "Java Web Start is missing. Run setup again.");
+                    if (file.legacyTls) {
+                        Files.write(security, legacyPolicy().getBytes(US_ASCII), CREATE_NEW);
+                        flag = "-Djava.security.properties=" + security.toUri().toASCIIString();
+                        command.add("-J" + flag);
+                        log.accept("Legacy BMC compatibility: TLS 1.0/1.1 and RSA key exchange allowed for this viewer.");
+                    }
+                    if (file.site.startsWith("http://")) {
+                        log.accept("Warning: the BMC serves this viewer over unencrypted HTTP.");
+                    }
                     log.accept("Java Web Start descriptor check passed.");
                 }
                 if (!checkOnly) {
@@ -399,7 +450,9 @@ public final class Kvm {
 
     static boolean sameSite(String entry, String site) {
         String clean = entry.trim().replaceFirst("/$", "");
-        return clean.equalsIgnoreCase(site) || (site.endsWith(":443") && clean.equalsIgnoreCase(site.substring(0, site.length() - 4)));
+        String defaultPort = site.startsWith("http://") ? ":80" : ":443";
+        return clean.equalsIgnoreCase(site) || (site.endsWith(defaultPort)
+                && clean.equalsIgnoreCase(site.substring(0, site.length() - defaultPort.length())));
     }
 
     static void addException(String site, Consumer<String> log) throws Exception {
