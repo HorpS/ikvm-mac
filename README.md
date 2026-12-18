@@ -4,19 +4,25 @@ Launch the Insyde Java iKVM Viewer from a downloaded JNLP. The launcher selects 
 
 ## Setup
 
-This launcher targets the Insyde AES-256 console profile with six arguments and a root HTTPS codebase. It requires an approved Oracle Java 8 x64 runtime with Web Start, tested with 8u513. The viewer uses Intel native libraries. Apple silicon Macs also need Rosetta. Check [Oracle's terms and downloads](https://www.java.com/en/download/manual.jsp) for your use case.
-
-Download or clone the repository, review [Install-KVM.command](Install-KVM.command) and run the following from the repository directory.
+Open [Install-KVM.command](Install-KVM.command) on your Mac. You can use the standalone file from a ZIP archive or download the repository. Double-click the installer in Finder, or run this command from its directory.
 
 ```sh
-/bin/zsh -f Install-KVM.command install
+/bin/zsh -f Install-KVM.command
 ```
 
-Open a new Terminal or iTerm tab running zsh. Setup installs `kvm` and `jsec` in `~/.local/bin` and adds that directory to your zsh PATH if needed. It does not install Java. To update an existing installation, run the same install command using the latest installer. If `kvm` reports `command not found`, run the installer before opening a new terminal tab.
+Setup installs the following automatically.
+
+- Rosetta on Apple silicon Macs if required by the Intel viewer libraries.
+- Oracle Java 8 x64 with Java Web Start if a compatible runtime is missing. Java comes directly from Oracle, and its installer signature is checked before installation.
+- The `kvm` and `jsec` commands in `~/.local/bin`, with the PATH entry for zsh.
+
+When a dependency is missing, follow the Apple license prompt, confirm the applicable [Oracle Java SE license](https://www.java.com/otnlicense/), and enter your macOS administrator password if prompted. An existing incompatible Oracle Java plug-in may be replaced. Business users need the appropriate Oracle Java license. The installer was tested with Java 8u513.
+
+When setup completes, open a new Terminal or iTerm tab. To update, run the latest installer again. A compatible installed Java runtime and Rosetta are reused.
 
 ## Usage
 
-Download a fresh JNLP from a BMC you administer. Run `kvm check` to validate it locally, then `kvm` to launch. Check the displayed host before confirming. Keep the terminal open during the session.
+Download a fresh JNLP from a BMC you administer and run `kvm`. The launcher validates the file and Java cipher configuration automatically. Check the displayed host before confirming. Keep the terminal open during the session.
 
 | Command | Action |
 | --- | --- |
@@ -42,7 +48,7 @@ The launcher includes a small Java VM agent that automatically compensates for t
 
 ## Offline tests
 
-With Python 3 and the x64 Java 8 runtime installed, run `python3 tests/offline.py`. The tests use a temporary home directory and synthetic launch files, and verify that the embedded compatibility agent loads into Java. They do not initiate a KVM connection.
+With Python 3, run `python3 tests/installer.py` to exercise first-time dependency installation, signature checks, and repeat installs using simulated system tools. With the x64 Java 8 runtime installed, run `python3 tests/offline.py` to verify command setup, launch validation and the embedded agent with a temporary home directory and synthetic launch files.
 
 ## Uninstall
 

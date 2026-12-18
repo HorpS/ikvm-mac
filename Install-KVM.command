@@ -7,12 +7,80 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 fail() { print -u2 -r -- "$*"; exit 1; }
 jre='/Library/Internet Plug-Ins/JavaAppletPlugin.plugin/Contents/Home'
 javaws="$jre/bin/javaws"
-if [[ ${0:t} == Install-KVM.command && $# == 0 ]]; then
+java_ready() {
+  [[ -x "$jre/bin/java" && -x "$javaws" && -x "$jre/bin/jcontrol" && -x "$jre/bin/jjs" && -r "$jre/lib/security/java.security" ]] &&
+    grep -Eq '^JAVA_VERSION="1\.8\.0_[0-9]+"$' "$jre/release" 2>/dev/null &&
+    grep -q '^OS_ARCH="x86_64"' "$jre/release" 2>/dev/null
+}
+ensure_rosetta() {
+  if [[ "$(uname -m)" == arm64 ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+    print 'Installing Rosetta for the Intel iKVM viewer. Follow the Apple license prompt.'
+    softwareupdate --install-rosetta || fail 'Rosetta installation failed. Run this installer again to retry.'
+    arch -x86_64 /usr/bin/true 2>/dev/null || fail 'Rosetta is not available on this Mac.'
+  fi
+}
+oracle_x64_url() {
+  perl -0777 -ne '
+    my @urls = m{<a\s+[^>]*href="(https://javadl\.oracle\.com/webapps/download/AutoDL\?BundleId=[0-9]+_[a-f0-9]+)"[^>]*>\s*macOS\s+x64\s*</a>}ig;
+    die "Could not find the official Java 8 x64 download.\n" unless /Version\s+8\s+Update\s+\d+/i && @urls == 1;
+    print $urls[0];
+  ' "$1"
+}
+install_java() (
+  local answer setup_dir mount_point package signature url
+  local mounted=0
+  print 'Oracle Java 8 x64 with Web Start is required.'
+  if [[ -d "$jre" ]]; then
+    print 'The x64 installer may replace the existing Oracle Java plug-in.'
+  fi
+  print 'Review the Oracle Java SE license: https://www.java.com/otnlicense/'
+  print 'For business use, confirm your organization has the appropriate Java license.'
+  printf 'Accept the applicable Oracle license and install Java? [y/N] '
+  read -r answer || fail 'Java installation cancelled.'
+  [[ "${answer:l}" == y || "${answer:l}" == yes ]] || fail 'Java installation cancelled.'
+  setup_dir=$(mktemp -d /tmp/ikvm-setup.XXXXXXXX)
+  mount_point="$setup_dir/mount"
+  cleanup_java() {
+    if (( mounted )); then
+      hdiutil detach "$mount_point" >/dev/null || print -u2 'The Java disk image could not be ejected automatically.'
+    fi
+    rm -f "$setup_dir/download.html" "$setup_dir/java.dmg"
+    rmdir "$mount_point" 2>/dev/null || true
+    rmdir "$setup_dir" 2>/dev/null || true
+  }
+  trap cleanup_java EXIT
+  mkdir "$mount_point"
+  print 'Finding the latest Java 8 x64 installer from Oracle...'
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --max-time 60 --retry 2 \
+    https://www.java.com/en/download/manual.jsp -o "$setup_dir/download.html" || fail 'Could not reach the Oracle download page.'
+  url=$(oracle_x64_url "$setup_dir/download.html") || fail 'Java download unavailable. Run the installer again later.'
+  print 'Downloading Java 8 x64 (about 100 MB)...'
+  curl --fail --show-error --location --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --max-time 1200 --retry 2 \
+    "$url" -o "$setup_dir/java.dmg" || fail 'Java download failed. Run this installer again to retry.'
+  hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_point" "$setup_dir/java.dmg" >/dev/null || fail 'Could not open the Java installer disk image.'
+  mounted=1
+  local -a packages=( "$mount_point"/*.app/Contents/Resources/JavaAppletPlugin.pkg(N) "$mount_point"/JavaAppletPlugin.pkg(N) )
+  (( ${#packages} == 1 )) || fail 'Unexpected Oracle Java installer layout.'
+  package=$packages[1]
+  [[ -f "$package" && ! -L "$package" ]] || fail 'Unexpected Oracle Java installer package.'
+  signature=$(LC_ALL=C pkgutil --check-signature "$package") || fail 'The Java package signature could not be verified.'
+  if ! print -r -- "$signature" | grep -Eq '^[[:space:]]*1\. Developer ID Installer: Oracle America, Inc\. \(VB5E2TV963\)[[:space:]]*$' ||
+     ! print -r -- "$signature" | grep -Eq '^[[:space:]]*Status: signed by a (developer certificate issued by Apple for distribution|certificate trusted by (macOS|Mac OS X))[[:space:]]*$'; then
+    fail 'The Java package signature is not trusted or does not belong to Oracle.'
+  fi
+  print 'Installing Oracle Java. Enter your macOS administrator password if prompted.'
+  sudo /usr/sbin/installer -pkg "$package" -target / || fail 'Java installation did not complete. Run this installer again to retry.'
+)
+if [[ ${0:t} != kvm && ${0:t} != jsec && $# == 0 ]]; then
   set -- install
 fi
 if [[ ${0:t} == jsec ]]; then set -- security; fi
 case ${1:-} in
 install)
+  (( EUID != 0 )) || fail 'Open this file using your normal macOS account. Setup requests administrator access for Java.'
+  print 'iKVM for Mac setup'
   dest="$HOME/.local/bin"
   mkdir -p "$dest"
   for name in kvm jsec; do
@@ -22,6 +90,13 @@ install)
       [[ -f "$target" && -O "$target" ]] && grep -q '^# Insyde iKVM shortcuts v1 (macOS)$' "$target" || fail "Existing command at $target. Left it unchanged."
     fi
   done
+  ensure_rosetta
+  if java_ready && "$jre/bin/java" -version >/dev/null 2>&1; then
+    print 'Oracle Java 8 x64 is already installed.'
+  else
+    install_java
+    java_ready && "$jre/bin/java" -version >/dev/null 2>&1 || fail 'Java 8 x64 with Web Start could not be verified after installation.'
+  fi
   for name in kvm jsec; do
     /usr/bin/install -m 700 "${0:a}" "$dest/$name"
   done
@@ -29,21 +104,7 @@ install)
   if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?PATH=.*(\$HOME|~)/\.local/bin(:|$|")' "$rc" 2>/dev/null && ! grep -Fq "$dest:" "$rc" 2>/dev/null; then
     printf '\n%s\n%s\n' '# Insyde iKVM shortcuts' 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
   fi
-  print 'Installed kvm, kvm add and jsec. Open a new Terminal tab after setup.'
-  if [[ -x "$javaws" && -x "$jre/bin/jcontrol" ]] && grep -q '^OS_ARCH="x86_64"' "$jre/release" 2>/dev/null; then
-    print 'Oracle Java 8 x64 Web Start is present. You can close this window.'
-    exit 0
-  fi
-  if [[ "$(/usr/bin/uname -m)" == arm64 ]] && ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
-    print 'This viewer uses Intel libraries. When macOS offers Rosetta, install it if approved.'
-  fi
-  if [[ -f "$jre/release" ]]; then
-    print 'A different Java plug-in is installed. The Oracle x64 installer may replace it.'
-    print 'Check with your administrator if other applications depend on that runtime.'
-  fi
-  print 'This Insyde viewer needs Oracle Java 8 for macOS x64 with Java Web Start.'
-  print 'Check your Java license for business use before installing.'
-  print 'Use the macOS x64 installer from your organization or https://www.java.com/en/download/manual.jsp'
+  print 'Setup complete. Open a new Terminal tab, download a console JNLP, and run kvm.'
   exit 0 ;;
 security|settings) [[ -x "$jre/bin/jcontrol" ]] || fail 'Java Control Panel is missing.'; exec "$jre/bin/jcontrol" ;;
 help|-h|--help)
@@ -55,7 +116,7 @@ kvm check       Check the launch file and Java ciphers offline
 jsec            Open Java Control Panel"
   exit 0 ;;
 esac
-[[ -x "$javaws" && -r "$jre/lib/security/java.security" ]] && grep -q '^OS_ARCH="x86_64"' "$jre/release" || fail 'Install Oracle Java 8 x64 with Web Start first.'
+java_ready || fail 'Run Install-KVM.command to install Oracle Java 8 x64 with Web Start.'
 add_site() {
   local raw="$1" site hostname portnum answer
   raw=${raw#https://}
