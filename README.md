@@ -1,25 +1,25 @@
-# Insyde iKVM Launcher
+# RackPorter
 
-A desktop launcher for the legacy Insyde Java iKVM Viewer on macOS and Windows x64. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The latest `launch*.jnlp` in Downloads is selected automatically.
+A remote server console launcher for macOS and Windows x64. Currently supports the Insyde Java iKVM Viewer. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The latest `launch*.jnlp` in Downloads is selected automatically.
 
 ## Setup
 
 | Platform | Installer |
 | --- | --- |
-| macOS (Intel and Apple silicon) | [Install-KVM.zip](https://github.com/HorpS/ikvm-mac/releases/latest/download/Install-KVM.zip) |
-| Windows 10/11 (Intel or AMD x64) | [Install-KVM-Windows.zip](https://github.com/HorpS/ikvm-mac/releases/latest/download/Install-KVM-Windows.zip) |
+| macOS (Intel and Apple silicon) | [Install-KVM.zip](https://github.com/HorpS/rackporter/releases/latest/download/Install-KVM.zip) |
+| Windows 10/11 (Intel or AMD x64) | [Install-KVM-Windows.zip](https://github.com/HorpS/rackporter/releases/latest/download/Install-KVM-Windows.zip) |
 
 Extract the archive and double-click `Install-KVM.command` on macOS or `Install-KVM.cmd` on Windows. Setup checks for a compatible Intel Oracle Java 8 runtime with Java Web Start, downloads and verifies the official installer when needed, and installs the desktop launcher and command-line shortcuts. Apple silicon Macs also require Rosetta, which setup installs when needed.
 
 When a dependency is missing, follow the Apple license prompt where applicable, confirm the applicable [Oracle Java SE license](https://www.java.com/otnlicense/), and approve administrator access if prompted. Business users need the appropriate Oracle Java license. A compatible installed Java runtime is reused.
 
-On macOS, open **iKVM Launcher** in your user Applications folder. On Windows, use the **iKVM Launcher** desktop or Start menu shortcut. For an update, run the latest installer again.
+On macOS, open **RackPorter** in your user Applications folder. On Windows, use the **RackPorter** desktop or Start menu shortcut. For an update, run the latest installer again.
 
 The launcher was developed with Oracle Java 8u513. Windows support targets the same Insyde AES-256 console profile and is initially available as a preview; a live Windows BMC session has not been verified.
 
 ## Usage
 
-Download a fresh JNLP from a BMC you administer, then open **iKVM Launcher** and click **Open console**. Use **Browse** to choose a specific file or **Latest download** to select the newest one. Verify the displayed management address before confirming. The launcher validates the JNLP and Java cipher configuration automatically and requests the exact installed Intel Java runtime. Keep the launcher open while the console runs.
+Download a fresh JNLP from a BMC you administer, then open **RackPorter** and click **Open console**. Use **Browse** to choose a specific file or **Latest download** to select the newest one. Verify the displayed management address before confirming. The launcher validates the JNLP and Java cipher configuration automatically and requests the exact installed Intel Java runtime. Keep the launcher open while the console runs.
 
 If Java blocks a trusted site, use **Add Java exception** or **Java settings**. The command-line alternatives are available in a new terminal window.
 
@@ -55,7 +55,7 @@ The Windows CI workflow compiles the Java 8 application and runs the offline lau
 
 ## Uninstall
 
-On macOS, remove `~/Applications/iKVM Launcher.app` and the installed `kvm` and `jsec` scripts in `~/.local/bin`. On Windows, remove the iKVM Launcher shortcuts and `%LOCALAPPDATA%\Programs\Insyde-iKVM`. Review the corresponding shell PATH entries and saved Java site exceptions separately.
+On macOS, remove `~/Applications/RackPorter.app` and the installed `kvm` and `jsec` scripts in `~/.local/bin`. On Windows, remove the RackPorter shortcuts and `%LOCALAPPDATA%\Programs\RackPorter` (or the previous `Insyde-iKVM` directory for upgraded installations). Review the corresponding shell PATH entries and saved Java site exceptions separately.
 
 ## License
 

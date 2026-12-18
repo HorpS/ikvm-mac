@@ -104,11 +104,19 @@ def test(home, command, exceptions):
         return p.stdout
 
     run("install")
+    app_dir = home / "Applications/RackPorter.app"
+    legacy = home / "Applications/iKVM Launcher.app"
+    app_dir.rename(legacy)
+    plist = legacy / "Contents/Info.plist"
+    plist.write_text(plist.read_text().replace("com.horps.rackporter", "com.horps.ikvm-launcher"))
+    run("install")
+    assert not legacy.exists()
+    assert "com.horps.rackporter" in (app_dir / "Contents/Info.plist").read_text()
     run("install")
     assert (home / ".zshrc").read_text().count("export PATH") == 1
     assert (home / ".local/bin/jsec").read_bytes() == MAC.read_bytes()
     assert (home / ".local/bin/kvm").read_bytes() == MAC.read_bytes()
-    app = home / "Applications/iKVM Launcher.app/Contents"
+    app = home / "Applications/RackPorter.app/Contents"
     assert (app / "MacOS/iKVM").is_file()
     jar = app / "Resources/iKVM.jar"
     result = subprocess.run([JRE / "bin/java", "-jar", jar, "--cli", "help"],

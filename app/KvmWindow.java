@@ -22,7 +22,7 @@ final class KvmWindow extends JFrame {
     private boolean busy;
 
     KvmWindow() {
-        super("iKVM Launcher");
+        super("RackPorter");
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent event) {
@@ -177,6 +177,6 @@ final class KvmWindow extends JFrame {
     private void showError(Throwable error) {
         String message = error.getMessage() == null ? "The operation could not be completed." : error.getMessage();
         status.append("\n" + message);
-        JOptionPane.showMessageDialog(this, message, "iKVM Launcher", JOptionPane.ERROR_MESSAGE);
+        JOptionPane.showMessageDialog(this, message, "RackPorter", JOptionPane.ERROR_MESSAGE);
     }
 }

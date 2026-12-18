@@ -172,7 +172,7 @@ public final class Kvm {
     static String policy(boolean media) throws IOException {
         String disabled = Security.getProperty("jdk.tls.disabledAlgorithms");
         require(disabled != null && disabled.contains("TLS_RSA_*"),
-                "Java has an incompatible TLS policy. Run the iKVM installer again.");
+                "Java has an incompatible TLS policy. Run the RackPorter installer again.");
         List<String> other = new ArrayList<>();
         for (String cipher : Arrays.asList("256_GCM_SHA384", "128_GCM_SHA256", "256_CBC_SHA256", "128_CBC_SHA256")) {
             other.add(RSA + cipher);
@@ -217,7 +217,7 @@ public final class Kvm {
 
     static Path macCommand(String name) throws IOException {
         Path command = HOME.resolve(".local/bin").resolve(name);
-        require(Files.isExecutable(command), "Run the iKVM Mac installer first.");
+        require(Files.isExecutable(command), "Run the RackPorter macOS installer first.");
         return command;
     }
 
@@ -365,7 +365,7 @@ public final class Kvm {
                 SwingUtilities.invokeLater(() -> new KvmWindow().setVisible(true));
             }
         } catch (Exception error) {
-            System.err.println("iKVM: " + error.getMessage());
+            System.err.println("RackPorter: " + error.getMessage());
             System.exit(1);
         }
     }

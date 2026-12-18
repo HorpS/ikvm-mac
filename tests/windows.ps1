@@ -63,10 +63,29 @@ try {
     Assert-True ($LASTEXITCODE -eq 0 -and ($output -match 'Installer bootstrap OK')) 'Batch installer could not execute its payload.'
 
     # The real Oracle link parser and installer flow, with network, signature and UAC mocked.
-    foreach ($name in @('Get-OracleDownloadLink', 'Install-OracleJava')) {
+    foreach ($name in @('Get-OracleDownloadLink', 'Install-OracleJava', 'Test-ManagedInstallation', 'Get-InstallDirectory', 'Install-Shortcut')) {
         $definition = $setupAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
         . ([scriptblock]::Create($definition.Extent.Text))
     }
+    # Upgrade an existing managed installation and replace only its old shortcut.
+    $programs = Join-Path $temp 'Programs'
+    $freshDirectory = Join-Path $programs 'RackPorter'
+    Assert-True ((Get-InstallDirectory $programs) -eq $freshDirectory) 'Incorrect fresh install location.'
+    $legacy = Join-Path $programs 'Insyde-iKVM'
+    New-Item -ItemType Directory -Path $legacy -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $legacy '.ikvm-launcher'), 'Insyde iKVM Launcher')
+    Assert-True ((Get-InstallDirectory $programs) -eq $legacy) 'Existing managed install was not reused.'
+    $launcher = Join-Path $legacy 'Launcher.ps1'
+    $oldLink = Join-Path $temp 'iKVM Launcher.lnk'
+    $newLink = Join-Path $temp 'RackPorter.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $old = $shell.CreateShortcut($oldLink)
+    $old.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $old.Arguments = '-NoProfile -File "' + $launcher + '"'
+    $old.Save()
+    Install-Shortcut $newLink $launcher $good
+    Assert-True ((Test-Path -LiteralPath $newLink) -and -not (Test-Path -LiteralPath $oldLink)) 'Shortcut rebranding failed.'
+
     $page = '<h2>Version 8 Update 513</h2><a href="https://javadl.oracle.com/webapps/download/AutoDL?BundleId=123_abcdef">Windows Offline (64-bit)</a>'
     Assert-True ((Get-OracleDownloadLink $page) -eq 'https://javadl.oracle.com/webapps/download/AutoDL?BundleId=123_abcdef') 'Wrong Oracle download URL.'
     $script:accepted = 'yes'

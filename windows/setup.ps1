@@ -43,12 +43,34 @@ function Install-OracleJava {
     } finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+function Test-ManagedInstallation {
+    param([string]$Directory)
+    $marker = Join-Path $Directory '.ikvm-launcher'
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container) -or -not (Test-Path -LiteralPath $marker -PathType Leaf)) { return $false }
+    $item = Get-Item -LiteralPath $Directory
+    $markerItem = Get-Item -LiteralPath $marker
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($markerItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    return ([IO.File]::ReadAllText($marker) -in @('Insyde iKVM Launcher', 'RackPorter'))
+}
+
+function Get-InstallDirectory {
+    param([string]$ProgramsDirectory)
+    $directory = Join-Path $ProgramsDirectory 'RackPorter'
+    $legacy = Join-Path $ProgramsDirectory 'Insyde-iKVM'
+    if (Test-Path -LiteralPath $directory) {
+        if (-not (Test-ManagedInstallation $directory)) { throw "An unrelated installation already exists at $directory." }
+        return $directory
+    }
+    if (Test-ManagedInstallation $legacy) { return $legacy }
+    return $directory
+}
+
 function Install-Shortcut {
     param([string]$Path, [string]$Launcher, [string]$JavaHome)
     $shell = New-Object -ComObject WScript.Shell
     if (Test-Path -LiteralPath $Path) {
         $previous = $shell.CreateShortcut($Path)
-        if ($previous.Arguments -notlike "*$Launcher*") { throw "A different shortcut already exists at $Path." }
+        if ($previous.Arguments.IndexOf($Launcher, [StringComparison]::OrdinalIgnoreCase) -lt 0) { throw "A different shortcut already exists at $Path." }
     }
     $shortcut = $shell.CreateShortcut($Path)
     $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -56,12 +78,19 @@ function Install-Shortcut {
     $shortcut.WorkingDirectory = Split-Path -Parent $Launcher
     $shortcut.IconLocation = (Join-Path $JavaHome 'bin\javaw.exe') + ',0'
     $shortcut.Save()
+    $oldPath = Join-Path (Split-Path -Parent $Path) 'iKVM Launcher.lnk'
+    if (Test-Path -LiteralPath $oldPath -PathType Leaf) {
+        $old = $shell.CreateShortcut($oldPath)
+        if ($old.TargetPath -ieq $shortcut.TargetPath -and $old.Arguments.IndexOf('"' + $Launcher + '"', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            Remove-Item -LiteralPath $oldPath
+        }
+    }
 }
 
 if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
     throw 'This installer targets Intel/AMD 64-bit Windows 10 and 11.'
 }
-Write-Host 'iKVM for Windows setup'
+Write-Host 'RackPorter for Windows setup'
 $java = Get-CompatibleJava
 if (-not $java) {
     Install-OracleJava
@@ -71,16 +100,10 @@ if (-not $java) {
 $verify = Start-Process -FilePath (Join-Path $java.Home 'bin\java.exe') -ArgumentList '-version' -NoNewWindow -Wait -PassThru
 if ($verify.ExitCode -ne 0) { throw 'The selected Java runtime did not start.' }
 
-$directory = Join-Path $env:LOCALAPPDATA 'Programs\Insyde-iKVM'
+$directory = Get-InstallDirectory (Join-Path $env:LOCALAPPDATA 'Programs')
 $marker = Join-Path $directory '.ikvm-launcher'
-if (Test-Path -LiteralPath $directory) {
-    $item = Get-Item -LiteralPath $directory
-    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $marker -PathType Leaf)) {
-        throw "An unrelated installation already exists at $directory."
-    }
-}
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
-[IO.File]::WriteAllText($marker, 'Insyde iKVM Launcher')
+[IO.File]::WriteAllText($marker, 'RackPorter')
 $jar = Join-Path $directory 'iKVM.jar'
 $launcher = Join-Path $directory 'Launcher.ps1'
 [IO.File]::WriteAllBytes($jar, [Convert]::FromBase64String('@JAR_BASE64@'))
@@ -91,12 +114,12 @@ $command = '@echo off' + "`r`n" + '"%SystemRoot%\System32\WindowsPowerShell\v1.0
 
 $programs = [Environment]::GetFolderPath('Programs')
 $desktop = [Environment]::GetFolderPath('DesktopDirectory')
-Install-Shortcut (Join-Path $programs 'iKVM Launcher.lnk') $launcher $java.Home
-if ($desktop) { Install-Shortcut (Join-Path $desktop 'iKVM Launcher.lnk') $launcher $java.Home }
+Install-Shortcut (Join-Path $programs 'RackPorter.lnk') $launcher $java.Home
+if ($desktop) { Install-Shortcut (Join-Path $desktop 'RackPorter.lnk') $launcher $java.Home }
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $entries = @($userPath -split ';' | Where-Object { $_ })
 if ($entries -notcontains $directory) {
     [Environment]::SetEnvironmentVariable('Path', (($entries + $directory) -join ';'), 'User')
 }
-Write-Host 'Setup complete. Open iKVM Launcher from your desktop or Start menu.'
+Write-Host 'Setup complete. Open RackPorter from your desktop or Start menu.'
 & $launcher
