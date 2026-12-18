@@ -1,4 +1,6 @@
 """Exercise the launcher without a network connection or real Java preferences."""
+import base64
+import gzip
 import os
 from pathlib import Path
 import subprocess
@@ -6,6 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC = ROOT / "Install-KVM.command"
+JRE = Path("/Library/Internet Plug-Ins/JavaAppletPlugin.plugin/Contents/Home")
 DOC = """<jnlp codebase="https://bmc.example:8443/">
   <information><title>Insyde Java iKVM Viewer</title></information>
   <resources><jar href="iKVM.jar"/><nativelib href="libmac_x86_64.jar"/></resources>
@@ -14,6 +17,17 @@ DOC = """<jnlp codebase="https://bmc.example:8443/">
     <argument>5902</argument><argument>627</argument><argument>en</argument>
   </application-desc>
 </jnlp>"""
+
+
+def test_hid_agent(work):
+    # Check that the actual single-file installer payload can load into Java 8.
+    payload = MAC.read_text().split("<<'HID_FIX'", 1)[1].split("\n", 1)[1]
+    payload = payload.split("\nHID_FIX\n", 1)[0]
+    agent = work / "hid-fix.dylib"
+    agent.write_bytes(gzip.decompress(base64.b64decode(payload)))
+    result = subprocess.run([JRE / "bin/java", f"-agentpath:{agent}", "-version"],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, (result.stdout, result.stderr)
 
 
 def test(home, command, exceptions):
@@ -29,11 +43,13 @@ def test(home, command, exceptions):
     run("install")
     assert (home / ".zshrc").read_text().count("export PATH") == 1
     assert (home / ".local/bin/jsec").read_bytes() == MAC.read_bytes()
+    assert (home / ".local/bin/kvm").read_bytes() == MAC.read_bytes()
     command = [home / ".local/bin/kvm"]
 
     file = home / "Downloads/launch(1).jnlp"
     file.parent.mkdir()
     file.write_text(DOC)
+    assert "kvm add" in run("help")
     assert "passed" in run("check")
     assert "Run viewer code from https://bmc.example:8443/" in run(answer="n\n")
     run("add", answer="n\n")
@@ -68,6 +84,7 @@ def test(home, command, exceptions):
 
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
+    test_hid_agent(root)
     mac = root / "Mac home"
     mac.mkdir()
     test(mac, [MAC], mac / "Library/Application Support/Oracle/Java/Deployment/security/exception.sites")

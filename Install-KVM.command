@@ -106,7 +106,7 @@ else
 fi
 [[ -f "$src" && ! -L "$src" && -O "$src" && "$src" == *.jnlp && $(stat -f %z "$src") -lt 1048576 ]] || fail 'Choose your own regular JNLP file.'
 work=$(mktemp -d /tmp/insyde-ikvm.XXXXXXXX)
-trap 'rm -f "$work/launch.jnlp" "$work/viewer.security" "$work/check.js"; rmdir "$work"' EXIT
+trap 'rm -f "$work/launch.jnlp" "$work/viewer.security" "$work/check.js" "$work/hid-fix.dylib"; rmdir "$work"' EXIT
 cat "$src" > "$work/launch.jnlp"
 jnlp="$work/launch.jnlp"
 if LC_ALL=C /usr/bin/perl -0777 -ne 'exit(/<!DOCTYPE|\x00/i ? 0 : 1)' "$jnlp"; then fail 'Unexpected JNLP document type.'; fi
@@ -167,6 +167,43 @@ printf 'Run viewer code from %s? [y/N] ' "$base"
 read -r answer || exit 1
 [[ "${answer:l}" == y || "${answer:l}" == yes ]] || exit 0
 print -r -- "Opening $host. Keep this window open while using the viewer."
+# The embedded Java agent balances the invalid HID release in the known viewer build.
+# Decode it in the private per-launch directory so installation remains a single script.
+# BEGIN GENERATED HID FIX
+base64 -D <<'HID_FIX' | gzip -dc > "$work/hid-fix.dylib"
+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
+HID_FIX
+# END GENERATED HID FIX
+export JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -agentpath:$work/hid-fix.dylib"
 export JAVAWS_HOME="$jre"
 "$javaws" -Xnosplash -wait "-J-Djava.security.properties=$work/viewer.security" "$jnlp" 2>&1 |
   perl -ne 'BEGIN { $| = 1 } next if /(?:session(?:\s*id)?|one[- ]time token|password|authorization|cookie)\s*[:=]/i; print'
