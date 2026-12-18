@@ -148,6 +148,10 @@ def test(home, command, exceptions):
     assert f"Selected file: {file.name}" in checked
     assert "Requested Oracle Java" in checked and "Intel x86_64" in checked and "passed" in checked
     assert "passed" in run("check", str(file))
+    odd = file.parent / "viewer.jnlp (2).txt"
+    odd.write_text(DOC)
+    assert "passed" in run("check", str(odd))
+    odd.unlink()
     older.unlink()
     unrelated.unlink()
     assert "Run viewer code from https://bmc.example:8443" in run(answer="n\n")

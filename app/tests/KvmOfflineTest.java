@@ -83,6 +83,26 @@ public final class KvmOfflineTest {
             verify(Kvm.latest(work, false).file.equals(arbitrary));
             Files.delete(arbitrary);
             Files.delete(unrelated);
+            // Launch files saved under unusual names, or with no extension at all, are still found.
+            long stamp = 400000;
+            for (String name : Arrays.asList("launch.jnlp (1)", "viewer.jnlp.txt", "jviewer", "launch-3F2A.xml", "Remote Console")) {
+                Path odd = work.resolve(name);
+                String body = name.startsWith("Remote") ? "\ufeff<?xml version=\"1.0\"?>\n<!-- BMC -->\n" + SUPERMICRO.substring(SUPERMICRO.indexOf("<jnlp")) : SUPERMICRO;
+                Files.write(odd, body.getBytes(UTF_8));
+                Files.setLastModifiedTime(odd, FileTime.fromMillis(stamp += 1000));
+                Path notes = work.resolve("notes.txt");
+                Files.write(notes, "not a launch file".getBytes(UTF_8));
+                Files.setLastModifiedTime(notes, FileTime.fromMillis(stamp + 500));
+                verify(Kvm.latest(work, true).file.equals(odd));
+                verify(Kvm.validate(odd, false).legacyTls);
+                Files.delete(odd);
+                Files.delete(notes);
+            }
+            Path partial = work.resolve("launch.jnlp.crdownload");
+            Files.write(partial, SUPERMICRO.getBytes(UTF_8));
+            Files.setLastModifiedTime(partial, FileTime.fromMillis(stamp + 5000));
+            verify(Kvm.latest(work, true).file.equals(file));
+            Files.delete(partial);
             Path pinned = work.resolve("pinned.jnlp");
             Kvm.writePinned(launch, pinned, "1.8.0_513");
             Document doc = Kvm.parse(Files.readAllBytes(pinned));

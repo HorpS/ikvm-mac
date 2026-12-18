@@ -84,19 +84,47 @@ public final class Kvm {
 
     static Launch latest(Path dir, boolean windows) throws Exception {
         require(Files.isDirectory(dir), "Downloads folder not found. Choose a JNLP file.");
+        Launch fallback = null;
         try (Stream<Path> entries = Files.list(dir)) {
-            Iterator<Path> candidates = entries.filter(path -> Files.isRegularFile(path, NOFOLLOW_LINKS)
-                    && path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jnlp"))
+            Iterator<Path> candidates = entries.filter(Kvm::looksLikeJnlp)
                 .sorted(Comparator.comparingLong((Path path) -> path.toFile().lastModified()).reversed())
                 .iterator();
             while (candidates.hasNext()) {
                 try {
                     Launch launch = validate(candidates.next(), windows);
                     if (launch.console) return launch;
-                } catch (IOException | URISyntaxException ignored) { }
+                    if (fallback == null) fallback = launch;
+                } catch (Exception ignored) { }
             }
         }
+        // A valid Web Start application whose title names no console is still offered for confirmation.
+        if (fallback != null) return fallback;
         throw new IOException("No compatible console JNLP found. Download a fresh console file or choose one manually.");
+    }
+
+    /**
+     * Browsers and BMCs save launch files under many names: launch.jnlp, jviewer.jnlp (1), viewer.jnlp.txt,
+     * launch.jnlp.xml, or a bare name with no extension. Accept any small regular file whose name mentions
+     * JNLP or whose content starts a jnlp document.
+     */
+    static boolean looksLikeJnlp(Path path) {
+        try {
+            String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
+            if (name.startsWith(".") || !Files.isRegularFile(path, NOFOLLOW_LINKS)) return false;
+            if (name.endsWith(".crdownload") || name.endsWith(".part") || name.endsWith(".download")) return false;
+            long size = Files.size(path);
+            if (size == 0 || size >= MAX_JNLP_BYTES) return false;
+            if (name.contains("jnlp")) return true;
+            byte[] head = new byte[(int) Math.min(size, 4096)];
+            int read = 0;
+            try (InputStream stream = Files.newInputStream(path, READ, NOFOLLOW_LINKS)) {
+                for (int count; read < head.length && (count = stream.read(head, read, head.length - read)) > 0; ) read += count;
+            }
+            String text = new String(head, 0, read, ISO_8859_1).replace("\u0000", "").toLowerCase(Locale.ROOT);
+            return text.matches("(?s)\\A(\u00ef\u00bb\u00bf|\u00fe\u00ff|\u00ff\u00fe)?\\s*(<\\?xml[^>]*>\\s*)?(<!--.*?-->\\s*)*<jnlp[\\s>].*");
+        } catch (IOException | RuntimeException error) {
+            return false;
+        }
     }
 
     static Launch latest() throws Exception {
@@ -154,8 +182,7 @@ public final class Kvm {
     }
 
     static byte[] snapshot(Path file) throws IOException {
-        require(file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jnlp")
-                && Files.isRegularFile(file, NOFOLLOW_LINKS), "Choose a regular JNLP file.");
+        require(Files.isRegularFile(file, NOFOLLOW_LINKS), "Choose a regular JNLP file.");
         try (InputStream stream = Files.newInputStream(file, READ, NOFOLLOW_LINKS);
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];

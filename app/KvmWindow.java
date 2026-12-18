@@ -9,7 +9,6 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.CompoundBorder;
 import javax.swing.border.LineBorder;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.plaf.basic.BasicButtonUI;
 import javax.swing.plaf.basic.BasicGraphicsUtils;
 
@@ -227,7 +226,10 @@ final class KvmPanel extends JPanel {
 
     private void browse() {
         JFileChooser chooser = new JFileChooser(Kvm.downloads().toFile());
-        chooser.setFileFilter(new FileNameExtensionFilter("Java Web Start (*.jnlp)", "jnlp"));
+        chooser.setFileFilter(new javax.swing.filechooser.FileFilter() {
+            public boolean accept(java.io.File file) { return file.isDirectory() || Kvm.looksLikeJnlp(file.toPath()); }
+            public String getDescription() { return "Java Web Start launch files"; }
+        });
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             select(chooser.getSelectedFile().toPath());
         }
