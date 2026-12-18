@@ -39,6 +39,10 @@ If Java blocks a trusted site, use **Add Java exception** or **Java settings**. 
 
 For Insyde viewers, the macOS launcher includes a small Java VM agent that automatically compensates for the keyboard lock LED memory-management defect in the inspected Insyde 2.5.14 macOS native library. It recognizes that specific build and adjusts one library import at runtime. The fix runs automatically during the usual `kvm` launch and requires no additional setup. The agent source is in [native/hid_fix.c](native/hid_fix.c); maintainers can regenerate the embedded payload with `python3 native/build_hid_fix.py` and the Xcode command line tools.
 
+## macOS Retina display
+
+Java 8 misreads the Retina scale on current macOS (it compares screen numbers through `-[NSNumber pointerValue]`, which now returns zero), so its windows are drawn at low resolution and stretched. The KVMFuse window loads a small Java VM agent that restores the expected value in the launcher process only. Its source is in [native/retina_fix.m](native/retina_fix.m); maintainers can regenerate the embedded payload with `python3 native/build_retina_fix.py`.
+
 ## Security
 
 - Obtain JNLP files only from trusted management interfaces. The launcher checks the descriptor format and restricts standard viewer JARs and native libraries to the same management origin. Supermicro and some AMI/Quanta firmware publish an `http://` codebase; such viewers are accepted, shown with their `http://` address, and download over unencrypted HTTP. Java downloads executable code and native libraries from the BMC. Check the publisher and certificate prompts. File validation cannot establish the safety of that code.

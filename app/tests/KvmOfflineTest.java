@@ -147,6 +147,13 @@ public final class KvmOfflineTest {
             }
             Files.write(file, SUPERMICRO.getBytes(UTF_8));
             verify(Kvm.validate(file, false).site.equals("http://bmc.example:80"));
+            verify(Kvm.validate(file, false).vendor.equals("Supermicro · ATEN"));
+            Files.write(file, QUANTA.getBytes(UTF_8));
+            verify(Kvm.validate(file, false).vendor.equals("Quanta · AMI"));
+            Files.write(file, AMI.getBytes(UTF_8));
+            verify(Kvm.validate(file, false).vendor.equals("AMI MegaRAC"));
+            Files.write(file, DELL.getBytes(UTF_8));
+            verify(Kvm.validate(file, false).vendor.equals("Dell iDRAC"));
             Files.write(file, DELL.getBytes(UTF_8));
             verify(!Kvm.validate(file, true).legacyTls);
             String legacyPolicy = Kvm.legacyPolicy();

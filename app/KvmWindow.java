@@ -1,25 +1,252 @@
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.geom.*;
 import java.net.URL;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.border.CompoundBorder;
-import javax.swing.border.LineBorder;
-import javax.swing.plaf.basic.BasicButtonUI;
-import javax.swing.plaf.basic.BasicGraphicsUtils;
+import javax.swing.plaf.basic.BasicScrollBarUI;
+
+/** Shared look: sizes are in points and scale with the Windows display DPI. */
+final class Ui {
+    private Ui() { }
+
+    /** Java 8 is not DPI-aware on Windows; the launcher sets sun.java2d.dpiaware and the UI scales itself. */
+    static final float SCALE = Kvm.WINDOWS
+            ? Math.max(1f, Toolkit.getDefaultToolkit().getScreenResolution() / 96f) : 1f;
+
+    static final Color BACKGROUND = new Color(0x14171C);
+    static final Color PANEL = new Color(0x1C2027);
+    static final Color EDGE = new Color(0x2A303A);
+    static final Color WELL = new Color(0x0F1216);
+    static final Color TEXT = new Color(0xE9EDF2);
+    static final Color MUTED = new Color(0x8B95A4);
+    static final Color DIM = new Color(0x5D6673);
+    static final Color ACCENT = new Color(0x3DD9E0);
+    static final Color ON_ACCENT = new Color(0x06262A);
+    static final Color GOOD = new Color(0x4ADE80);
+    static final Color WARN = new Color(0xF5A524);
+
+    static final String SANS = pick(Kvm.WINDOWS ? new String[]{"Segoe UI Variable Text", "Segoe UI"}
+            : new String[]{"Helvetica Neue", ".AppleSystemUIFont"}, Font.SANS_SERIF);
+    static final String MONO = pick(Kvm.WINDOWS ? new String[]{"Cascadia Mono", "Consolas"}
+            : new String[]{"SF Mono", "Menlo"}, Font.MONOSPACED);
+
+    private static String pick(String[] names, String fallback) {
+        java.util.Set<String> installed = new java.util.HashSet<>(java.util.Arrays.asList(
+                GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
+        for (String name : names) if (installed.contains(name)) return name;
+        return fallback;
+    }
+
+    /** Focus rings appear only while the keyboard is in use, as in native apps. */
+    static volatile boolean keyboard;
+
+    static {
+        Toolkit.getDefaultToolkit().addAWTEventListener(event -> {
+            boolean typing = event.getID() == KeyEvent.KEY_PRESSED;
+            if (typing != keyboard && (typing || event.getID() == MouseEvent.MOUSE_PRESSED)) {
+                keyboard = typing;
+                for (Window window : Window.getWindows()) window.repaint();
+            }
+        }, AWTEvent.KEY_EVENT_MASK | AWTEvent.MOUSE_EVENT_MASK);
+    }
+
+    static int px(double points) { return Math.round((float) points * SCALE); }
+    static Font sans(double size, boolean bold) { return new Font(SANS, bold ? Font.BOLD : Font.PLAIN, px(size)); }
+    static Font mono(double size, boolean bold) { return new Font(MONO, bold ? Font.BOLD : Font.PLAIN, px(size)); }
+
+    static Graphics2D smooth(Graphics graphics) {
+        Graphics2D paint = (Graphics2D) graphics.create();
+        paint.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        paint.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        paint.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        paint.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        paint.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        return paint;
+    }
+
+    static JLabel label(String text, Font font, Color color) {
+        JLabel label = new JLabel(text) {
+            private static final long serialVersionUID = 1L;
+            @Override protected void paintComponent(Graphics graphics) {
+                Graphics2D paint = smooth(graphics);
+                super.paintComponent(paint);
+                paint.dispose();
+            }
+        };
+        label.setFont(font);
+        label.setForeground(color);
+        return label;
+    }
+
+    static JPanel clear(LayoutManager layout) {
+        JPanel panel = new JPanel(layout);
+        panel.setOpaque(false);
+        return panel;
+    }
+
+    static EmptyBorder pad(double top, double left, double bottom, double right) {
+        return new EmptyBorder(px(top), px(left), px(bottom), px(right));
+    }
+
+    /** Flat rounded surface with an optional hairline edge. */
+    static JPanel surface(LayoutManager layout, Color fill, Color edge, double radius) {
+        JPanel panel = new JPanel(layout) {
+            private static final long serialVersionUID = 1L;
+            @Override protected void paintComponent(Graphics graphics) {
+                Graphics2D paint = smooth(graphics);
+                float arc = px(radius * 2);
+                RoundRectangle2D shape = new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1f, getHeight() - 1f, arc, arc);
+                paint.setColor(fill);
+                paint.fill(shape);
+                if (edge != null) {
+                    paint.setColor(edge);
+                    paint.draw(shape);
+                }
+                paint.dispose();
+            }
+        };
+        panel.setOpaque(false);
+        return panel;
+    }
+}
+
+/** Rounded-rectangle button: a cyan primary action, or a quiet one that only fills on hover. */
+final class ActionButton extends JButton {
+    private static final long serialVersionUID = 1L;
+    private final boolean primary;
+
+    ActionButton(String text, boolean primary) {
+        super(text);
+        this.primary = primary;
+        setFont(Ui.sans(primary ? 14 : 13, true));
+        setContentAreaFilled(false);
+        setBorderPainted(false);
+        setFocusPainted(false);
+        setOpaque(false);
+        setRolloverEnabled(true);
+        setBorder(primary ? Ui.pad(11, 22, 11, 22) : Ui.pad(7, 12, 7, 12));
+        setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        addFocusListener(new FocusAdapter() {
+            @Override public void focusGained(FocusEvent event) { repaint(); }
+            @Override public void focusLost(FocusEvent event) { repaint(); }
+        });
+    }
+
+    @Override public Dimension getPreferredSize() {
+        FontMetrics metrics = getFontMetrics(getFont());
+        Insets insets = getInsets();
+        int width = (int) Math.ceil(metrics.getStringBounds(getText(), null).getWidth()) + insets.left + insets.right;
+        return new Dimension(width, metrics.getAscent() + metrics.getDescent() + insets.top + insets.bottom);
+    }
+
+    @Override protected void paintComponent(Graphics graphics) {
+        Graphics2D paint = Ui.smooth(graphics);
+        ButtonModel model = getModel();
+        boolean enabled = isEnabled();
+        float arc = Ui.px(primary ? 20 : 16);
+        RoundRectangle2D shape = new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), arc, arc);
+        Color text;
+        if (primary) {
+            paint.setColor(!enabled ? Ui.PANEL : model.isPressed() ? new Color(0x2BB8BF)
+                    : model.isRollover() ? new Color(0x63E4EA) : Ui.ACCENT);
+            paint.fill(shape);
+            text = enabled ? Ui.ON_ACCENT : Ui.DIM;
+        } else {
+            int alpha = !enabled ? 0 : model.isPressed() ? 34 : model.isRollover() ? 22 : 10;
+            paint.setColor(new Color(255, 255, 255, alpha));
+            paint.fill(shape);
+            text = enabled ? Ui.TEXT : Ui.DIM;
+        }
+        if (isFocusOwner() && enabled && Ui.keyboard) {
+            paint.setColor(primary ? Ui.TEXT : Ui.ACCENT);
+            paint.setStroke(new BasicStroke(Ui.px(1.5)));
+            float inset = Ui.px(1);
+            paint.draw(new RoundRectangle2D.Float(inset, inset, getWidth() - 2 * inset, getHeight() - 2 * inset, arc, arc));
+        }
+        paint.setFont(getFont());
+        paint.setColor(text);
+        FontMetrics metrics = paint.getFontMetrics();
+        String label = getText();
+        float x = (float) (getWidth() - metrics.getStringBounds(label, paint).getWidth()) / 2f;
+        float y = (getHeight() - metrics.getAscent() - metrics.getDescent()) / 2f + metrics.getAscent();
+        paint.drawString(label, x, y);
+        paint.dispose();
+    }
+}
+
+/** Small tinted tag, such as "HTTPS" or "Legacy TLS". */
+final class Tag extends JComponent {
+    private static final long serialVersionUID = 1L;
+    private String text = "";
+    private Color color = Ui.MUTED;
+
+    Tag() { setFont(Ui.sans(11, true)); }
+
+    void set(String text, Color color) {
+        this.text = text;
+        this.color = color;
+        setVisible(!text.isEmpty());
+        revalidate();
+        repaint();
+    }
+
+    @Override public Dimension getPreferredSize() {
+        FontMetrics metrics = getFontMetrics(getFont());
+        return new Dimension(metrics.stringWidth(text) + Ui.px(text.isEmpty() ? 0 : 18), Ui.px(20));
+    }
+
+    @Override protected void paintComponent(Graphics graphics) {
+        Graphics2D paint = Ui.smooth(graphics);
+        float arc = Ui.px(10);
+        paint.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 34));
+        paint.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), arc, arc));
+        paint.setFont(getFont());
+        paint.setColor(color);
+        FontMetrics metrics = paint.getFontMetrics();
+        paint.drawString(text, Ui.px(9), (getHeight() - metrics.getAscent() - metrics.getDescent()) / 2f + metrics.getAscent());
+        paint.dispose();
+    }
+}
+
+/** The app icon, drawn from its full-size image at paint time so it stays sharp on Retina screens. */
+final class AppMark extends JComponent {
+    private static final long serialVersionUID = 1L;
+    private final Image image;
+
+    AppMark(double size) {
+        URL resource = KvmWindow.class.getResource("/icon.png");
+        image = resource == null ? null : new ImageIcon(resource).getImage();
+        setPreferredSize(new Dimension(Ui.px(size), Ui.px(size)));
+    }
+
+    @Override protected void paintComponent(Graphics graphics) {
+        if (image == null) return;
+        Graphics2D paint = Ui.smooth(graphics);
+        paint.drawImage(image, 0, 0, getWidth(), getHeight(), null);
+        paint.dispose();
+    }
+}
 
 final class KvmWindow extends JFrame {
     private static final long serialVersionUID = 1L;
 
     KvmWindow() {
         super("KVMFuse");
-        KvmPanel panel = new KvmPanel();
         URL icon = KvmWindow.class.getResource("/icon.png");
         if (icon != null) setIconImage(new ImageIcon(icon).getImage());
+        if (Kvm.MAC) {
+            // Run the dark surface under a transparent title bar.
+            getRootPane().putClientProperty("apple.awt.fullWindowContent", Boolean.TRUE);
+            getRootPane().putClientProperty("apple.awt.transparentTitleBar", Boolean.TRUE);
+        }
+        KvmPanel panel = new KvmPanel(Kvm.MAC ? 26 : 0);
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent event) {
@@ -32,7 +259,10 @@ final class KvmWindow extends JFrame {
         });
         setContentPane(panel);
         getRootPane().setDefaultButton(panel.defaultButton());
+        setBackground(Ui.BACKGROUND);
+        if (Kvm.MAC) setTitle("");  // The title would sit dark-on-dark over the content.
         pack();
+        setSize(Math.max(getWidth(), Ui.px(500)), getHeight());
         setMinimumSize(getSize());
         setLocationRelativeTo(null);
         panel.selectLatest();
@@ -41,88 +271,35 @@ final class KvmWindow extends JFrame {
 
 final class KvmPanel extends JPanel {
     private static final long serialVersionUID = 1L;
-    private static final Color BACKGROUND = new Color(0x101826);
-    private static final Color CARD = new Color(0x192537);
-    private static final Color FIELD = new Color(0x111D2D);
-    private static final Color BORDER = new Color(0x30425B);
-    private static final Color TEXT = new Color(0xF2F6FC);
-    private static final Color MUTED = new Color(0xA7B6C9);
-    private static final Color ACCENT = new Color(0x44DCE5);
+    /** BMC launch files usually carry a short-lived session; flag older ones. */
+    private static final long STALE_MINUTES = 10;
 
-    private final JTextField fileField = new JTextField();
-    private final JLabel address = label("No console selected", 20, Font.BOLD, TEXT);
-    private final JLabel details = label("Choose a console file to continue", 12, Font.PLAIN, MUTED);
-    private final JTextArea status = new JTextArea(4, 40);
-    private final JButton latest = new AppButton("Latest download", false);
-    private final JButton browse = new AppButton("Browse…", false);
-    private final JButton open = new AppButton("Open console", true);
-    private final JButton add = new AppButton("Add Java exception", false);
-    private final JButton settings = new AppButton("Java settings", false);
+    private final JLabel vendor = Ui.label(" ", Ui.sans(11, true), Ui.MUTED);
+    private final Tag security = new Tag();
+    private final Tag compatibility = new Tag();
+    private final JLabel host = Ui.label(" ", Ui.mono(24, true), Ui.TEXT);
+    private final JLabel meta = Ui.label(" ", Ui.sans(12, false), Ui.MUTED);
+    private final JLabel fileName = Ui.label(" ", Ui.sans(13, true), Ui.TEXT);
+    private final JLabel fileAge = Ui.label(" ", Ui.sans(12, false), Ui.MUTED);
+    private final JTextArea log = new JTextArea(4, 40);
+    private final JButton latest = new ActionButton("Latest", false);
+    private final JButton browse = new ActionButton("Browse…", false);
+    private final JButton add = new ActionButton("Add exception", false);
+    private final JButton settings = new ActionButton("Java settings", false);
+    private final JButton open = new ActionButton("Open console", true);
     private Kvm.Launch selected;
     private boolean busy;
 
-    KvmPanel() {
-        super(new BorderLayout(0, 16));
-        setBackground(BACKGROUND);
-        setBorder(new EmptyBorder(22, 24, 22, 24));
+    KvmPanel(int titleBar) {
+        super(new BorderLayout(0, Ui.px(14)));
+        setBackground(Ui.BACKGROUND);
+        setBorder(Ui.pad(16 + titleBar, 20, 18, 20));
         add(header(), BorderLayout.NORTH);
-
-        JPanel selection = card(new BorderLayout(0, 10));
-        selection.add(label("Launch file", 13, Font.BOLD, TEXT), BorderLayout.NORTH);
-        fileField.setEditable(false);
-        fileField.setColumns(22);
-        fileField.setFont(fileField.getFont().deriveFont(Font.PLAIN, 13f));
-        fileField.setBackground(FIELD);
-        fileField.setForeground(TEXT);
-        fileField.setCaretColor(TEXT);
-        fileField.setSelectionColor(BORDER);
-        fileField.setSelectedTextColor(TEXT);
-        fileField.setBorder(new CompoundBorder(new LineBorder(BORDER, 1, true), new EmptyBorder(8, 10, 8, 10)));
-        JPanel fileRow = transparent(new BorderLayout(8, 0));
-        fileRow.add(fileField, BorderLayout.CENTER);
-        JPanel fileButtons = transparent(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        fileButtons.add(latest);
-        fileButtons.add(browse);
-        fileRow.add(fileButtons, BorderLayout.EAST);
-        selection.add(fileRow, BorderLayout.CENTER);
-
-        JPanel connection = card(new BorderLayout(0, 6));
-        connection.add(label("Management address", 12, Font.BOLD, MUTED), BorderLayout.NORTH);
-        connection.add(address, BorderLayout.CENTER);
-        connection.add(details, BorderLayout.SOUTH);
-        JPanel fields = transparent(new BorderLayout(0, 12));
-        fields.add(selection, BorderLayout.NORTH);
-        fields.add(connection, BorderLayout.CENTER);
-
-        JPanel activity = card(new BorderLayout(0, 10));
-        activity.add(label("Activity", 13, Font.BOLD, TEXT), BorderLayout.NORTH);
-        status.setEditable(false);
-        status.setLineWrap(true);
-        status.setWrapStyleWord(true);
-        status.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        status.setBackground(FIELD);
-        status.setForeground(TEXT);
-        status.setCaretColor(TEXT);
-        status.setSelectionColor(BORDER);
-        status.setSelectedTextColor(TEXT);
-        status.setBorder(new EmptyBorder(10, 10, 10, 10));
-        JScrollPane scroller = new JScrollPane(status);
-        scroller.setBorder(new LineBorder(BORDER, 1, true));
-        scroller.getViewport().setBackground(FIELD);
-        activity.add(scroller, BorderLayout.CENTER);
-
-        JPanel center = transparent(new BorderLayout(0, 12));
-        center.add(fields, BorderLayout.NORTH);
-        center.add(activity, BorderLayout.CENTER);
-        add(center, BorderLayout.CENTER);
-
-        JPanel actions = transparent(new BorderLayout());
-        JPanel utilities = transparent(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        utilities.add(settings);
-        utilities.add(add);
-        actions.add(utilities, BorderLayout.WEST);
-        actions.add(open, BorderLayout.EAST);
-        add(actions, BorderLayout.SOUTH);
+        JPanel body = Ui.clear(new BorderLayout(0, Ui.px(12)));
+        body.add(target(), BorderLayout.NORTH);
+        body.add(activity(), BorderLayout.CENTER);
+        add(body, BorderLayout.CENTER);
+        add(footer(), BorderLayout.SOUTH);
 
         latest.addActionListener(event -> selectLatest());
         browse.addActionListener(event -> browse());
@@ -132,95 +309,131 @@ final class KvmPanel extends JPanel {
             try { Kvm.settings(); }
             catch (Exception error) { showError(error); }
         });
+        latest.setToolTipText("Use the newest console file in Downloads");
+        add.setToolTipText("Add this management address to the Java exception list");
+        settings.setToolTipText("Open the Java Control Panel");
+        new Timer(30000, event -> showAge()).start();
     }
 
     boolean isBusy() { return busy; }
     JButton defaultButton() { return open; }
 
     private JPanel header() {
-        JPanel header = transparent(new BorderLayout(12, 0));
-        URL resource = KvmWindow.class.getResource("/icon.png");
-        if (resource != null) {
-            Image icon = new ImageIcon(resource).getImage();
-            header.add(new JLabel(new ImageIcon(icon.getScaledInstance(48, 48, Image.SCALE_SMOOTH))), BorderLayout.WEST);
-        }
-        JPanel wordmark = transparent(new BorderLayout(0, 4));
-        wordmark.add(label("KVMFuse", 24, Font.BOLD, TEXT), BorderLayout.CENTER);
-        wordmark.add(label("Remote server console", 13, Font.PLAIN, MUTED), BorderLayout.SOUTH);
-        header.add(wordmark, BorderLayout.CENTER);
+        JPanel header = Ui.clear(new BorderLayout(Ui.px(10), 0));
+        JPanel mark = Ui.clear(new GridBagLayout());
+        mark.add(new AppMark(26));
+        header.add(mark, BorderLayout.WEST);
+        header.add(Ui.label("KVMFuse", Ui.sans(17, true), Ui.TEXT), BorderLayout.CENTER);
+        JPanel tools = Ui.clear(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        tools.add(settings);
+        header.add(tools, BorderLayout.EAST);
         return header;
     }
 
-    private static JLabel label(String text, int size, int weight, Color color) {
-        JLabel label = new JLabel(text);
-        label.setFont(label.getFont().deriveFont(weight, (float) size));
-        label.setForeground(color);
-        return label;
-    }
+    /** The console being opened: vendor, host, transport and the launch file it came from. */
+    private JPanel target() {
+        JPanel panel = Ui.surface(new BorderLayout(0, Ui.px(14)), Ui.PANEL, Ui.EDGE, 12);
+        panel.setBorder(Ui.pad(16, 18, 14, 18));
 
-    private static JPanel transparent(LayoutManager layout) {
-        JPanel panel = new JPanel(layout);
-        panel.setOpaque(false);
-        return panel;
-    }
+        JPanel top = Ui.clear(new BorderLayout(Ui.px(8), 0));
+        top.add(vendor, BorderLayout.CENTER);
+        JPanel tags = Ui.clear(new FlowLayout(FlowLayout.RIGHT, Ui.px(6), 0));
+        tags.add(compatibility);
+        tags.add(security);
+        top.add(tags, BorderLayout.EAST);
 
-    private static JPanel card(LayoutManager layout) {
-        JPanel panel = new JPanel(layout) {
+        JPanel address = Ui.clear(new BorderLayout(0, Ui.px(4)));
+        address.add(top, BorderLayout.NORTH);
+        address.add(host, BorderLayout.CENTER);
+        address.add(meta, BorderLayout.SOUTH);
+        panel.add(address, BorderLayout.NORTH);
+
+        JComponent rule = new JComponent() {
             private static final long serialVersionUID = 1L;
             @Override protected void paintComponent(Graphics graphics) {
-                Graphics2D paint = (Graphics2D) graphics.create();
-                paint.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                paint.setColor(CARD);
-                paint.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 16, 16);
-                paint.setColor(BORDER);
-                paint.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 16, 16);
-                paint.dispose();
+                graphics.setColor(Ui.EDGE);
+                graphics.fillRect(0, 0, getWidth(), 1);
             }
         };
-        panel.setOpaque(false);
-        panel.setBorder(new EmptyBorder(14, 16, 14, 16));
+        rule.setPreferredSize(new Dimension(1, 1));
+        panel.add(rule, BorderLayout.CENTER);
+
+        JPanel file = Ui.clear(new BorderLayout(Ui.px(10), 0));
+        JPanel names = Ui.clear(new BorderLayout(0, Ui.px(1)));
+        names.add(fileName, BorderLayout.NORTH);
+        names.add(fileAge, BorderLayout.SOUTH);
+        file.add(names, BorderLayout.CENTER);
+        JPanel buttons = Ui.clear(new FlowLayout(FlowLayout.RIGHT, Ui.px(4), 0));
+        buttons.add(latest);
+        buttons.add(browse);
+        JPanel middle = Ui.clear(new GridBagLayout());
+        middle.add(buttons);
+        file.add(middle, BorderLayout.EAST);
+        panel.add(file, BorderLayout.SOUTH);
         return panel;
     }
 
-    private static final class AppButton extends JButton {
-        private static final long serialVersionUID = 1L;
-        private final boolean primary;
+    /** Terminal-style log well. */
+    private JComponent activity() {
+        JPanel well = Ui.surface(new BorderLayout(), Ui.WELL, null, 10);
+        well.setBorder(Ui.pad(12, 14, 12, 8));
+        log.setEditable(false);
+        log.setLineWrap(true);
+        log.setWrapStyleWord(true);
+        log.setOpaque(false);
+        log.setFont(Ui.mono(12, false));
+        log.setForeground(Ui.MUTED);
+        log.setCaretColor(Ui.TEXT);
+        log.setSelectionColor(new Color(0x1F4A50));
+        log.setSelectedTextColor(Ui.TEXT);
+        log.setBorder(null);
+        JScrollPane scroller = new JScrollPane(log, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroller.setOpaque(false);
+        scroller.getViewport().setOpaque(false);
+        scroller.setBorder(null);
+        scroller.setViewportBorder(null);
+        JScrollBar bar = scroller.getVerticalScrollBar();
+        bar.setUI(new ThinScrollBar());
+        bar.setOpaque(false);
+        bar.setPreferredSize(new Dimension(Ui.px(8), 0));
+        bar.setUnitIncrement(Ui.px(14));
+        well.add(scroller, BorderLayout.CENTER);
+        return well;
+    }
 
-        AppButton(String text, boolean primary) {
-            super(text);
-            this.primary = primary;
-            setUI(new BasicButtonUI() {
-                @Override protected void paintText(Graphics graphics, AbstractButton button, Rectangle rect, String text) {
-                    graphics.setColor(button.isEnabled() ? button.getForeground() : MUTED);
-                    BasicGraphicsUtils.drawStringUnderlineCharAt(graphics, text, button.getDisplayedMnemonicIndex(),
-                            rect.x, rect.y + graphics.getFontMetrics().getAscent());
-                }
-            });
-            setFont(getFont().deriveFont(Font.BOLD, 13f));
-            setForeground(primary ? BACKGROUND : TEXT);
-            setContentAreaFilled(false);
-            setBorderPainted(false);
-            setFocusPainted(false);
-            setRolloverEnabled(true);
-            setOpaque(false);
-            setBorder(new EmptyBorder(10, 13, 10, 13));
-            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+    private JPanel footer() {
+        JPanel footer = Ui.clear(new BorderLayout());
+        JPanel left = Ui.clear(new GridBagLayout());
+        left.add(add);
+        footer.add(left, BorderLayout.WEST);
+        footer.add(open, BorderLayout.EAST);
+        return footer;
+    }
+
+    /** Thin overlay scrollbar, so Windows does not draw its classic gray one. */
+    private static final class ThinScrollBar extends BasicScrollBarUI {
+        @Override protected JButton createDecreaseButton(int orientation) { return empty(); }
+        @Override protected JButton createIncreaseButton(int orientation) { return empty(); }
+
+        private static JButton empty() {
+            JButton button = new JButton();
+            button.setPreferredSize(new Dimension(0, 0));
+            button.setMinimumSize(new Dimension(0, 0));
+            button.setMaximumSize(new Dimension(0, 0));
+            return button;
         }
 
-        @Override protected void paintComponent(Graphics graphics) {
-            Graphics2D paint = (Graphics2D) graphics.create();
-            paint.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            ButtonModel model = getModel();
-            Color fill = primary ? ACCENT : FIELD;
-            if (!isEnabled()) fill = CARD;
-            else if (model.isPressed()) fill = primary ? ACCENT.darker() : BORDER;
-            else if (model.isRollover()) fill = primary ? ACCENT.brighter() : BORDER;
-            paint.setColor(fill);
-            paint.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 10, 10);
-            paint.setColor(hasFocus() ? TEXT : primary && isEnabled() ? ACCENT : BORDER);
-            paint.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 10, 10);
+        @Override protected void paintTrack(Graphics graphics, JComponent component, Rectangle bounds) { }
+
+        @Override protected void paintThumb(Graphics graphics, JComponent component, Rectangle bounds) {
+            if (bounds.isEmpty() || !scrollbar.isEnabled()) return;
+            Graphics2D paint = Ui.smooth(graphics);
+            paint.setColor(new Color(255, 255, 255, isThumbRollover() ? 80 : 45));
+            float width = Ui.px(4);
+            paint.fill(new RoundRectangle2D.Float(bounds.x + (bounds.width - width) / 2f, bounds.y + 2,
+                    width, bounds.height - 4, width, width));
             paint.dispose();
-            super.paintComponent(graphics);
         }
     }
 
@@ -247,29 +460,70 @@ final class KvmPanel extends JPanel {
 
     private void showSelection(Kvm.Launch launch) {
         selected = launch;
-        fileField.setText(launch.file.getFileName().toString());
-        fileField.setToolTipText(launch.file.toString());
-        address.setText(launch.site);
-        address.setToolTipText(launch.site);
-        String description = launch.title;
-        if (launch.kvmPort > 0) description += "  •  KVM port " + launch.kvmPort;
-        if (launch.mediaPort > 0) description += "  •  Virtual media port " + launch.mediaPort;
-        details.setText(description);
-        details.setToolTipText(description);
-        status.setText("Ready to open console.");
+        java.net.URI site = java.net.URI.create(launch.site);
+        boolean plain = "http".equals(site.getScheme());
+        vendor.setText(launch.vendor.toUpperCase(Locale.ROOT));
+        security.set(plain ? "HTTP · not encrypted" : "HTTPS", plain ? Ui.WARN : Ui.GOOD);
+        compatibility.set(launch.legacyTls ? "Legacy TLS" : "", Ui.MUTED);
+        compatibility.setToolTipText(launch.legacyTls
+                ? "TLS 1.0/1.1 and RSA key exchange are allowed for this viewer only." : null);
+        host.setFont(Ui.mono(24, true));
+        host.setForeground(Ui.TEXT);
+        host.setText(site.getHost());
+        host.setToolTipText(launch.site);
+        StringBuilder details = new StringBuilder("Port ").append(site.getPort());
+        if (launch.kvmPort > 0) details.append("  ·  KVM ").append(launch.kvmPort);
+        if (launch.mediaPort > 0) details.append("  ·  Media ").append(launch.mediaPort);
+        details.append("  ·  ").append(launch.title);
+        meta.setText(details.toString());
+        meta.setToolTipText(details.toString());
+        fileName.setText(launch.file.getFileName().toString());
+        fileName.setToolTipText(launch.file.toString());
+        showAge();
+        log.setText("");
+        note("Check the address, then open the console.");
         updateButtons();
     }
 
     private void clearSelection(String message) {
         selected = null;
-        fileField.setText("");
-        fileField.setToolTipText(null);
-        address.setText("No console selected");
-        address.setToolTipText(null);
-        details.setText("Choose a console file to continue");
-        details.setToolTipText(null);
-        status.setText(message == null ? "Download a fresh JNLP from your management interface." : message);
+        vendor.setText("NO CONSOLE FILE");
+        security.set("", Ui.MUTED);
+        compatibility.set("", Ui.MUTED);
+        host.setFont(Ui.sans(19, true));
+        host.setForeground(Ui.MUTED);
+        host.setText("Waiting for a launch file");
+        host.setToolTipText(null);
+        meta.setText("Download the console file from your BMC's web page.");
+        meta.setToolTipText(null);
+        fileName.setText("Nothing selected");
+        fileName.setToolTipText(null);
+        fileAge.setText("KVMFuse picks the newest one in Downloads");
+        fileAge.setForeground(Ui.DIM);
+        log.setText("");
+        note(message == null ? "Download a fresh console file from your management interface." : message);
         updateButtons();
+    }
+
+    /** "Downloads · 4 min ago", turning amber once the file is old enough that the BMC session may be gone. */
+    private void showAge() {
+        Kvm.Launch launch = selected;
+        if (launch == null) return;
+        Path parent = launch.file.getParent();
+        String where = parent == null || parent.getFileName() == null ? "" : parent.getFileName() + "  ·  ";
+        long minutes;
+        try { minutes = (System.currentTimeMillis() - Files.getLastModifiedTime(launch.file).toMillis()) / 60000; }
+        catch (Exception error) { minutes = -1; }
+        String age = minutes < 0 ? "" : minutes < 1 ? "just now" : minutes < 60 ? minutes + " min ago"
+                : minutes < 48 * 60 ? (minutes / 60) + " h ago" : (minutes / 1440) + " days ago";
+        boolean stale = minutes >= STALE_MINUTES;
+        fileAge.setText(where + age + (stale ? "  ·  may have expired" : ""));
+        fileAge.setForeground(stale ? Ui.WARN : Ui.MUTED);
+    }
+
+    private void note(String line) {
+        if (log.getDocument().getLength() > 0) log.append("\n");
+        log.append("› " + line);
     }
 
     private void updateButtons() {
@@ -278,12 +532,15 @@ final class KvmPanel extends JPanel {
         settings.setEnabled(!busy);
         open.setEnabled(!busy && selected != null);
         add.setEnabled(!busy && selected != null);
+        open.setText(busy ? "Console open…" : "Open console");
+        revalidate();
     }
 
     private void openConsole() {
         Kvm.Launch file = selected;
         if (file == null) return;
-        if (JOptionPane.showConfirmDialog(this, "Run " + file.title + " from " + file.site + "?",
+        String warning = file.site.startsWith("http://") ? "\n\nThis BMC serves the viewer over unencrypted HTTP." : "";
+        if (JOptionPane.showConfirmDialog(this, "Run " + file.title + " from " + file.site + "?" + warning,
                 "Confirm console", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.YES_OPTION) return;
         work("Starting console…", "Console closed.", log -> Kvm.launch(file, false, log));
     }
@@ -301,7 +558,8 @@ final class KvmPanel extends JPanel {
 
     private void work(String initial, String complete, Task task) {
         busy = true;
-        status.setText(initial);
+        log.setText("");
+        note(initial);
         updateButtons();
         new SwingWorker<Void, String>() {
             @Override protected Void doInBackground() throws Exception {
@@ -309,15 +567,15 @@ final class KvmPanel extends JPanel {
                 return null;
             }
             @Override protected void process(List<String> lines) {
-                for (String line : lines) status.append("\n" + line);
-                int extra = status.getDocument().getLength() - 16000;
-                if (extra > 0) status.replaceRange("", 0, extra);
-                status.setCaretPosition(status.getDocument().getLength());
+                for (String line : lines) note(line);
+                int extra = log.getDocument().getLength() - 16000;
+                if (extra > 0) log.replaceRange("", 0, extra);
+                log.setCaretPosition(log.getDocument().getLength());
             }
             @Override protected void done() {
                 try {
                     get();
-                    status.append("\n" + complete);
+                    note(complete);
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
                     showError(error);
@@ -333,7 +591,7 @@ final class KvmPanel extends JPanel {
 
     private void showError(Throwable error) {
         String message = error.getMessage() == null ? "The operation could not be completed." : error.getMessage();
-        status.append("\n" + message);
+        note(message);
         JOptionPane.showMessageDialog(this, message, "KVMFuse", JOptionPane.ERROR_MESSAGE);
     }
 }

@@ -129,6 +129,11 @@ def test(home, command, exceptions):
     assert (app / "Resources/KVMFuse.icns").read_bytes() == (ROOT / "app/icon.icns").read_bytes()
     with ZipFile(jar) as archive:
         assert archive.read("icon.png") == (ROOT / "app/icon.png").read_bytes()
+    retina = app / "Resources/retina-fix.dylib"
+    assert retina.is_file() and f"-agentpath:$app/Resources/retina-fix.dylib" in (app / "MacOS/iKVM").read_text()
+    loaded = subprocess.run(["/usr/bin/arch", "-x86_64", JRE / "bin/java", f"-agentpath:{retina}", "-version"],
+                            env=env, capture_output=True, text=True, timeout=30)
+    assert loaded.returncode == 0, loaded.stderr
     result = subprocess.run([JRE / "bin/java", "-jar", jar, "--cli", "help"],
                             env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0 and "kvm" in result.stdout, (result.stdout, result.stderr)

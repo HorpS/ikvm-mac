@@ -52,6 +52,8 @@ public final class Kvm {
         final boolean media;
         /** ATEN (Supermicro) and AMI MegaRAC (Quanta) viewers need the legacy BMC TLS policy. */
         final boolean legacyTls;
+        /** Short vendor name for display, such as "Supermicro · ATEN". */
+        String vendor = "Java console";
 
         Launch(Path file, byte[] contents, String site, String title, boolean insyde,
                 boolean console, int kvmPort, int mediaPort, boolean media) {
@@ -220,9 +222,11 @@ public final class Kvm {
         String origin = site(base);
         String args = "/jnlp/application-desc/argument";
         require(base.getHost().equalsIgnoreCase(xpath.evaluate(args + "[1]", doc)), "Mismatched management address.");
-        return new Launch(path, bytes, origin, "Insyde Java iKVM Viewer", true, true,
+        Launch launch = new Launch(path, bytes, origin, "Insyde Java iKVM Viewer", true, true,
                 port(xpath.evaluate(args + "[4]", doc)), port(xpath.evaluate(args + "[5]", doc)),
                 "1".equals(xpath.evaluate(args + "[3]", doc)));
+        launch.vendor = "Insyde iKVM";
+        return launch;
     }
 
     /** Support ordinary Java Web Start applications without the Insyde-specific TLS or native patch. */
@@ -285,7 +289,20 @@ public final class Kvm {
         }
         boolean legacy = console && (identity + " " + vendor).toLowerCase(Locale.ROOT)
                 .matches("(?s).*(tw\\.com\\.aten|\\baten\\b|ikvm|supermicro|jviewer|american megatrends|com\\.ami\\.|quanta).*");
-        return new Launch(path, bytes, origin, title, false, console, kvmPort, mediaPort, false, legacy);
+        Launch launch = new Launch(path, bytes, origin, title, false, console, kvmPort, mediaPort, false, legacy);
+        launch.vendor = vendorName((identity + " " + vendor).toLowerCase(Locale.ROOT), vendor.trim());
+        return launch;
+    }
+
+    static String vendorName(String text, String declared) {
+        if (text.matches("(?s).*(supermicro|tw\\.com\\.aten|\\baten\\b).*")) return "Supermicro · ATEN";
+        if (text.contains("quanta")) return "Quanta · AMI";
+        if (text.matches("(?s).*(jviewer|american megatrends|com\\.ami\\.|megarac).*")) return "AMI MegaRAC";
+        if (text.matches("(?s).*(idrac|avocent|dell).*")) return "Dell iDRAC";
+        if (text.matches("(?s).*(\\bilo\\b|hewlett|hpe).*")) return "HPE iLO";
+        if (text.matches("(?s).*(lenovo|\\bimm\\b|ibm).*")) return "Lenovo";
+        String clean = declared.replaceAll("[\\p{Cntrl}]", " ").trim();
+        return clean.isEmpty() || clean.length() > 32 ? "Java console" : clean;
     }
 
     private static int displayPort(String value) {
@@ -569,6 +586,8 @@ public final class Kvm {
             } else if (args.length > 0 && "--cli".equals(args[0])) {
                 cli(Arrays.copyOfRange(args, 1, args.length));
             } else {
+                System.setProperty("awt.useSystemAAFontSettings", "on");
+                System.setProperty("swing.aatext", "true");
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
                 SwingUtilities.invokeLater(() -> new KvmWindow().setVisible(true));
             }

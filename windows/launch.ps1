@@ -15,7 +15,7 @@ try {
         & (Join-Path $java.Home 'bin\java.exe') -jar $jar --cli @Arguments
         exit $LASTEXITCODE
     }
-    Start-Process -FilePath (Join-Path $java.Home 'bin\javaw.exe') -ArgumentList @('-jar', ('"' + $jar + '"'), '--gui')
+    Start-Process -FilePath (Join-Path $java.Home 'bin\javaw.exe') -ArgumentList @('-Dsun.java2d.dpiaware=true', '-jar', ('"' + $jar + '"'), '--gui')
 } catch {
     if ($Cli) { Write-Error $_.Exception.Message } else {
         Add-Type -AssemblyName System.Windows.Forms
