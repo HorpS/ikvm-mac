@@ -2,11 +2,13 @@
 import base64
 import gzip
 import os
+import plistlib
 import re
 from pathlib import Path
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC = ROOT / "Install-KVM.command"
@@ -104,21 +106,29 @@ def test(home, command, exceptions):
         return p.stdout
 
     run("install")
-    app_dir = home / "Applications/RackPorter.app"
-    legacy = home / "Applications/iKVM Launcher.app"
-    app_dir.rename(legacy)
-    plist = legacy / "Contents/Info.plist"
-    plist.write_text(plist.read_text().replace("com.horps.rackporter", "com.horps.ikvm-launcher"))
-    run("install")
-    assert not legacy.exists()
-    assert "com.horps.rackporter" in (app_dir / "Contents/Info.plist").read_text()
+    app_dir = home / "Applications/KVMFuse.app"
+    for old_name, old_id in (("iKVM Launcher.app", "com.horps.ikvm-launcher"),
+                             ("RackPorter.app", "com.horps.rackporter")):
+        legacy = home / "Applications" / old_name
+        app_dir.rename(legacy)
+        plist = legacy / "Contents/Info.plist"
+        plist.write_text(plist.read_text().replace("com.horps.kvmfuse", old_id))
+        (legacy / "Contents/Resources/KVMFuse.icns").unlink()
+        run("install")
+        assert not legacy.exists()
+        assert "com.horps.kvmfuse" in (app_dir / "Contents/Info.plist").read_text()
     run("install")
     assert (home / ".zshrc").read_text().count("export PATH") == 1
     assert (home / ".local/bin/jsec").read_bytes() == MAC.read_bytes()
     assert (home / ".local/bin/kvm").read_bytes() == MAC.read_bytes()
-    app = home / "Applications/RackPorter.app/Contents"
+    app = app_dir / "Contents"
     assert (app / "MacOS/iKVM").is_file()
     jar = app / "Resources/iKVM.jar"
+    with (app / "Info.plist").open("rb") as metadata:
+        assert plistlib.load(metadata)["CFBundleIconFile"] == "KVMFuse.icns"
+    assert (app / "Resources/KVMFuse.icns").read_bytes() == (ROOT / "app/icon.icns").read_bytes()
+    with ZipFile(jar) as archive:
+        assert archive.read("icon.png") == (ROOT / "app/icon.png").read_bytes()
     result = subprocess.run([JRE / "bin/java", "-jar", jar, "--cli", "help"],
                             env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0 and "kvm" in result.stdout, (result.stdout, result.stderr)

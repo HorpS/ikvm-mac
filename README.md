@@ -1,25 +1,27 @@
-# RackPorter
+# KVMFuse
 
 A remote server console launcher for macOS and 64-bit Windows. Supports Insyde Java iKVM, Dell iDRAC, AMI JViewer, and other compatible Java Web Start remote console applications. Select a downloaded JNLP, review the management address, and open the console through the correct Java Web Start runtime. The newest compatible console `.jnlp` file in Downloads is selected automatically, regardless of its name.
+
+![KVMFuse desktop preview](app/preview.png)
 
 ## Setup
 
 | Platform | Installer |
 | --- | --- |
-| macOS (Intel and Apple silicon) | [Install-KVM.zip](https://github.com/HorpS/rackporter/releases/latest/download/Install-KVM.zip) |
-| Windows 10/11 (Intel or AMD x64), Windows 11 (ARM64) | [Install-KVM-Windows.zip](https://github.com/HorpS/rackporter/releases/latest/download/Install-KVM-Windows.zip) |
+| macOS (Intel and Apple silicon) | [Install-KVM.zip](https://github.com/HorpS/kvmfuse/releases/latest/download/Install-KVM.zip) |
+| Windows 10/11 (Intel or AMD x64), Windows 11 (ARM64) | [Install-KVM-Windows.zip](https://github.com/HorpS/kvmfuse/releases/latest/download/Install-KVM-Windows.zip) |
 
 Extract the archive and double-click `Install-KVM.command` on macOS or `Install-KVM.cmd` on Windows. Setup checks for a compatible Intel Oracle Java 8 runtime with Java Web Start, downloads and verifies the official installer when needed, and installs the desktop launcher and command-line shortcuts. Apple silicon Macs also require Rosetta, which setup installs when needed. Windows 11 on ARM uses its built-in x64 emulation for Java and the viewer.
 
 When a dependency is missing, follow the Apple license prompt where applicable, confirm the applicable [Oracle Java SE license](https://www.java.com/otnlicense/), and approve administrator access if prompted. Business users need the appropriate Oracle Java license. A compatible installed Java runtime is reused.
 
-On macOS, open **RackPorter** in your user Applications folder. On Windows, use the **RackPorter** desktop or Start menu shortcut. For an update, run the latest installer again.
+On macOS, open **KVMFuse** in your user Applications folder. On Windows, use the **KVMFuse** desktop or Start menu shortcut. For an update, run the latest installer again. Setup recognises the earlier RackPorter and iKVM Launcher installations.
 
 The launcher was developed with Oracle Java 8u513. Insyde uses a viewer-specific AES-256 compatibility policy. Dell, AMI, and other Java Web Start applications use regular Java security settings. Windows support is available as a preview. Live BMC console sessions on Windows and Oracle Java installation on Windows on ARM remain unverified.
 
 ## Usage
 
-Download a fresh JNLP from a BMC you administer, then open **RackPorter** and click **Open console**. Use **Browse** to choose a specific file or **Latest download** to select the newest one. Verify the displayed management address before confirming. The launcher validates the JNLP, shows the viewer and management address, and requests the exact installed Intel Java runtime. Other Java Web Start viewers can be selected manually. Keep the launcher open while the console runs.
+Download a fresh JNLP from a BMC you administer, then open **KVMFuse** and click **Open console**. Use **Browse** to choose a specific file or **Latest download** to select the newest one. Verify the displayed management address before confirming. The launcher validates the JNLP, shows the viewer and management address, and requests the exact installed Intel Java runtime. Other Java Web Start viewers can be selected manually. Keep the launcher open while the console runs.
 
 If Java blocks a trusted site, use **Add Java exception** or **Java settings**. The command-line alternatives are available in a new terminal window.
 
@@ -55,7 +57,7 @@ The Windows CI workflow compiles the Java 8 application and runs the offline lau
 
 ## Uninstall
 
-On macOS, remove `~/Applications/RackPorter.app` and the installed `kvm` and `jsec` scripts in `~/.local/bin`. On Windows, remove the RackPorter shortcuts and `%LOCALAPPDATA%\Programs\RackPorter` (or the previous `Insyde-iKVM` directory for upgraded installations). Review the corresponding shell PATH entries and saved Java site exceptions separately.
+On macOS, remove `~/Applications/KVMFuse.app` and the installed `kvm` and `jsec` scripts in `~/.local/bin`. On Windows, remove the KVMFuse shortcuts and `%LOCALAPPDATA%\Programs\KVMFuse` (or the previous `RackPorter` or `Insyde-iKVM` directory for upgraded installations). Review the corresponding shell PATH entries and saved Java site exceptions separately.
 
 ## License
 

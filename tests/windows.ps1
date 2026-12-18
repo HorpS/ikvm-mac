@@ -55,6 +55,12 @@ try {
     $launcherMatches = [regex]::Matches($payload, "FromBase64String\('([A-Za-z0-9+/=]+)'\)")
     $launcherSource = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($launcherMatches[1].Groups[1].Value))
     $null = Parse-Script $launcherSource
+    Assert-True ($launcherMatches.Count -eq 3) 'Missing embedded Windows icon.'
+    $icon = Join-Path $temp 'KVMFuse.ico'
+    [IO.File]::WriteAllBytes($icon, [Convert]::FromBase64String($launcherMatches[2].Groups[1].Value))
+    Assert-True ((Get-FileHash $icon).Hash -eq (Get-FileHash (Join-Path $root 'app\icon.ico')).Hash) 'Embedded icon does not match the source asset.'
+    $jarEntries = & jar tf $jar
+    Assert-True ($LASTEXITCODE -eq 0 -and $jarEntries -contains 'icon.png') 'Application icon missing from desktop JAR.'
 
     # Exercise the architecture guard extracted from the actual installer.
     $guard = $setupAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-CompatibleWindows'}, $true)
@@ -84,22 +90,33 @@ try {
     }
     # Upgrade an existing managed installation and replace only its old shortcut.
     $programs = Join-Path $temp 'Programs'
-    $freshDirectory = Join-Path $programs 'RackPorter'
+    $freshDirectory = Join-Path $programs 'KVMFuse'
     Assert-True ((Get-InstallDirectory $programs) -eq $freshDirectory) 'Incorrect fresh install location.'
     $legacy = Join-Path $programs 'Insyde-iKVM'
     New-Item -ItemType Directory -Path $legacy -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $legacy '.ikvm-launcher'), 'Insyde iKVM Launcher')
     Assert-True ((Get-InstallDirectory $programs) -eq $legacy) 'Existing managed install was not reused.'
-    $launcher = Join-Path $legacy 'Launcher.ps1'
-    $oldLink = Join-Path $temp 'iKVM Launcher.lnk'
-    $newLink = Join-Path $temp 'RackPorter.lnk'
+    $rackporter = Join-Path $programs 'RackPorter'
+    New-Item -ItemType Directory -Path $rackporter -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $rackporter '.ikvm-launcher'), 'RackPorter')
+    Assert-True ((Get-InstallDirectory $programs) -eq $rackporter) 'RackPorter installation was not reused.'
+    $launcher = Join-Path $rackporter 'Launcher.ps1'
+    $oldLinks = @((Join-Path $temp 'iKVM Launcher.lnk'), (Join-Path $temp 'RackPorter.lnk'))
+    $newLink = Join-Path $temp 'KVMFuse.lnk'
     $shell = New-Object -ComObject WScript.Shell
-    $old = $shell.CreateShortcut($oldLink)
-    $old.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $old.Arguments = '-NoProfile -File "' + $launcher + '"'
-    $old.Save()
-    Install-Shortcut $newLink $launcher $good
-    Assert-True ((Test-Path -LiteralPath $newLink) -and -not (Test-Path -LiteralPath $oldLink)) 'Shortcut rebranding failed.'
+    foreach ($oldLink in $oldLinks) {
+        $old = $shell.CreateShortcut($oldLink)
+        $old.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $old.Arguments = '-NoProfile -File "' + $launcher + '"'
+        $old.Save()
+    }
+    Install-Shortcut $newLink $launcher $icon
+    Assert-True (Test-Path -LiteralPath $newLink) 'New shortcut missing.'
+    foreach ($oldLink in $oldLinks) {
+        Assert-True (-not (Test-Path -LiteralPath $oldLink)) 'Shortcut rebranding failed.'
+    }
+    $installedShortcut = $shell.CreateShortcut($newLink)
+    Assert-True (($installedShortcut.IconLocation -replace ',\s*0$', ',0') -ieq ($icon + ',0')) 'Shortcut icon was not set.'
 
     $page = '<h2>Version 8 Update 513</h2><a href="https://javadl.oracle.com/webapps/download/AutoDL?BundleId=123_abcdef">Windows Offline (64-bit)</a>'
     Assert-True ((Get-OracleDownloadLink $page) -eq 'https://javadl.oracle.com/webapps/download/AutoDL?BundleId=123_abcdef') 'Wrong Oracle download URL.'

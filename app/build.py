@@ -42,6 +42,9 @@ def embed_mac(jar):
         "  base64 -D <<'DESKTOP_APP' > \"$stage/Contents/Resources/iKVM.jar\"",
         textwrap.fill(encode(jar), 76),
         "DESKTOP_APP",
+        "  base64 -D <<'APP_ICON' > \"$stage/Contents/Resources/KVMFuse.icns\"",
+        textwrap.fill(encode((APP / "icon.icns").read_bytes()), 76),
+        "APP_ICON",
     ])
     installer.write_text(source[:start] + "\n" + payload + "\n" + source[finish:])
 
@@ -51,6 +54,7 @@ def embed_windows(jar):
     launcher = (WINDOWS / "launch.ps1").read_text().replace("# @RUNTIME_FUNCTIONS@", runtime)
     setup = (WINDOWS / "setup.ps1").read_text().replace("# @RUNTIME_FUNCTIONS@", runtime)
     setup = setup.replace("@JAR_BASE64@", encode(jar)).replace("@LAUNCHER_BASE64@", encode(launcher.encode("utf-8")))
+    setup = setup.replace("@ICON_BASE64@", encode((APP / "icon.ico").read_bytes()))
     bootstrap = (
         '@echo off\nsetlocal DisableDelayedExpansion\n'
         'set "IKVM_INSTALL_SELF=%~f0"\n'
@@ -79,6 +83,7 @@ def main():
         jar = work / "iKVM.jar"
         with ZipFile(jar, "w") as archive:
             zip_entry(archive, "META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\nMain-Class: Kvm\r\n\r\n")
+            zip_entry(archive, "icon.png", (APP / "icon.png").read_bytes())
             for path in sorted(classes.rglob("*.class")):
                 zip_entry(archive, path.relative_to(classes).as_posix(), path.read_bytes())
         data = jar.read_bytes()
